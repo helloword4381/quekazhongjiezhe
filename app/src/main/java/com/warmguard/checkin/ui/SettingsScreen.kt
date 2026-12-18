@@ -162,8 +162,14 @@ fun SettingsScreen(
                 range = 10..100,
             ) { onUpdate(config.copy(volumePercent = it)) }
 
+            val ctx = LocalContext.current
+            ClickRow(
+                title = "系统闹钟音量",
+                value = "前往调整",
+                onClick = { OemCompat.openSoundSettings(ctx) },
+            )
             Text(
-                text = "跟随系统情景模式。静音时只弹窗，振动时弹窗并振动，铃声模式下同时响铃。弹窗中可用音量键调节本次音量，2 秒内连按 3 次音量减可停止本次响铃和振动。",
+                text = "静音时只弹窗，振动时弹窗并振动，铃声模式下同时响铃。音量键只调节本轮音量，下一轮恢复初始值。达到 100% 后再按音量加会调高系统闹钟音量，影响所有闹钟。2 秒内连按 3 次音量减可停止本次响铃和振动，按音量加恢复。",
                 color = WarmBrown,
                 fontSize = 13.sp,
                 lineHeight = 19.sp,

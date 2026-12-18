@@ -180,7 +180,9 @@ class GuardService : Service() {
     override fun onCreate() {
         super.onCreate()
         Notifier.ensureChannels(this)
-        panic = PanicController(this)
+        panic = PanicController(this) { cfg ->
+            currentReminder.value?.let { session -> setSession(session.nextRound(cfg)) }
+        }
         ContextCompat.registerReceiver(this, modeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         val noti = Notifier.status(this, "打卡守护启动中…", "正在读取今日状态")
@@ -214,11 +216,11 @@ class GuardService : Service() {
                     intent.getBooleanExtra("repeat", false),
                 )
                 setSession(next)
-                if (next.muted && !session.muted && !session.reminder.isTest) {
+                if (next.muted != session.muted && !session.reminder.isTest) {
                     val store = StateStore(this)
                     val st = store.load()
                     if (Reminder.current(ConfigStore.get(this).load(), st) == session.reminder) {
-                        store.save(st.copy(mutedSlot = session.reminder.slot))
+                        store.save(st.copy(mutedSlot = if (next.muted) session.reminder.slot else null))
                     }
                 }
             }

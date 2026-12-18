@@ -2,6 +2,7 @@ package com.warmguard.checkin
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -28,13 +29,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -54,13 +59,24 @@ import com.warmguard.checkin.ui.WarmCard
 import com.warmguard.checkin.ui.WarmCream
 import com.warmguard.checkin.ui.WarmOrangeSoft
 import com.warmguard.checkin.ui.WhiteCard
+import com.warmguard.checkin.util.OemCompat
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 锁屏上只显示提醒和两个操作，不能从此页进入打卡记录。 */
+private data class AlarmLevel(val current: Int, val maximum: Int)
+
+/** 锁屏弹窗不展示打卡记录。 */
 class ReminderActivity : ComponentActivity() {
+    private var alarmLevel by mutableStateOf<AlarmLevel?>(null)
+    private var systemVolumeUp = false
+    private val readAlarmLevel = Runnable {
+        val audio = getSystemService(AudioManager::class.java)
+        val stream = AudioManager.STREAM_ALARM
+        alarmLevel = AlarmLevel(audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream))
+    }
+
     companion object {
         private const val ACTION_GO = "com.warmguard.checkin.GO_CHECK_IN"
         fun goIntent(ctx: Context, reminder: Reminder) =
@@ -111,6 +127,7 @@ class ReminderActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (handleGo(intent)) return
+        volumeControlStream = AudioManager.STREAM_ALARM
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -143,7 +160,7 @@ class ReminderActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { finish() }
             } else {
                 GuardTheme {
-                    ReminderPopup(alert) { choice ->
+                    ReminderPopup(alert, alarmLevel) { choice ->
                         choose(alert.reminder, choice)
                     }
                 }
@@ -151,9 +168,33 @@ class ReminderActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        readAlarmLevel.run()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) readAlarmLevel.run()
+    }
+
+    override fun onPause() {
+        window.decorView.removeCallbacks(readAlarmLevel)
+        systemVolumeUp = false
+        super.onPause()
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val down = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-        if ((down || keyCode == KeyEvent.KEYCODE_VOLUME_UP) && GuardService.reminder.value != null) {
+        val alert = GuardService.reminder.value
+        if ((down || keyCode == KeyEvent.KEYCODE_VOLUME_UP) && alert != null) {
+            // 必须在满音量时重新按下，避免长按调节本轮音量时顺带改变系统闹钟。
+            if (!down) {
+                if (event.repeatCount == 0) systemVolumeUp = alert.canRaiseAlarm
+                if (systemVolumeUp && alert.canRaiseAlarm) {
+                    return super.onKeyDown(keyCode, event)
+                }
+            }
             GuardService.volumeKey(this, down, event.eventTime, event.repeatCount > 0)
             return true
         }
@@ -161,13 +202,19 @@ class ReminderActivity : ComponentActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && systemVolumeUp) {
+            systemVolumeUp = false
+            window.decorView.removeCallbacks(readAlarmLevel)
+            window.decorView.postDelayed(readAlarmLevel, 250)
+            return super.onKeyUp(keyCode, event)
+        }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) return true
         return super.onKeyUp(keyCode, event)
     }
 }
 
 @Composable
-private fun ReminderPopup(alert: AlertSession, choose: (ReminderChoice) -> Unit) {
+private fun ReminderPopup(alert: AlertSession, alarmLevel: AlarmLevel?, choose: (ReminderChoice) -> Unit) {
     val slot = alert.reminder.slot.label
     val accent = Color(0xFFB83F18)
     Box(
@@ -190,11 +237,24 @@ private fun ReminderPopup(alert: AlertSession, choose: (ReminderChoice) -> Unit)
                 } else "还没检测到${slot}打卡。点击“我马上去打”打开云之家，5 分钟后若仍未打卡，将无声提醒。",
                     fontSize = 15.sp, lineHeight = 23.sp, textAlign = TextAlign.Center)
                 val status = when {
-                    alert.muted -> "本次提醒已静音"
-                    alert.mode == AlertMode.RING -> "铃声与振动 · 本次音量 ${alert.volume}%"
+                    alert.muted -> "本次提醒已静音 · 按音量加恢复"
+                    alert.mode == AlertMode.RING -> "本轮音量 ${alert.volume}%" +
+                        (alarmLevel?.let { " · 系统闹钟 ${it.current}/${it.maximum}" } ?: "")
                     else -> alert.mode.label
                 }
                 Text(status, color = accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                if (!alert.muted && alert.mode == AlertMode.RING) {
+                    val ctx = LocalContext.current
+                    if (alert.canRaiseAlarm) {
+                        val hint = if (alarmLevel != null && alarmLevel.current >= alarmLevel.maximum) {
+                            "本轮和系统闹钟音量均已调至最大"
+                        } else "再按音量加会调高系统闹钟音量，影响所有闹钟"
+                        Text(hint, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    }
+                    TextButton(onClick = { OemCompat.openSoundSettings(ctx) }) {
+                        Text("调整系统闹钟音量")
+                    }
+                }
                 if (!alert.muted && alert.mode != AlertMode.QUIET) {
                     Text("2 秒内连按 3 次音量减可停止响铃和振动", fontSize = 13.sp, textAlign = TextAlign.Center)
                 }

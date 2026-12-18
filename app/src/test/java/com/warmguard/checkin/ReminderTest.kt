@@ -127,6 +127,28 @@ class ReminderTest {
         assertNull(morning.respond(cfg, silent, ReminderChoice.GO, now).mutedSlot)
     }
 
+    @Test fun onlyUnmutedNormalRingingAtFullGainCanRaiseSystemAlarm() {
+        val full = session.copy(volume = 100)
+        assertTrue(full.canRaiseAlarm)
+        assertFalse(session.canRaiseAlarm)
+        assertFalse(full.copy(mode = AlertMode.QUIET).canRaiseAlarm)
+        assertFalse(full.copy(mode = AlertMode.VIBRATE).canRaiseAlarm)
+        assertFalse(full.copy(muted = true).canRaiseAlarm)
+        assertFalse(full.copy(reminder = morning.copy(followUp = true)).canRaiseAlarm)
+    }
+
+    @Test fun nextRoundUsesInitialSettingAndTripleMuteCanBeUndone() {
+        val settings = cfg.copy(volumePercent = 75)
+        val lower = session.volumeKey(true, 1, false)
+        assertEquals(75, lower.nextRound(settings).volume)
+        val muted = lower.volumeKey(true, 2, false).volumeKey(true, 3, false)
+        assertTrue(muted.nextRound(settings).muted)
+        val resumed = muted.volumeKey(false, 4, false)
+        assertFalse(resumed.muted)
+        assertFalse(resumed.volumeKey(true, 5, false).muted)
+        assertEquals(75, resumed.nextRound(settings).volume)
+    }
+
     @Test fun holdingVolumeDownAdjustsVolumeWithoutMuting() {
         val held = (1L..10L).fold(session) { s, t -> s.volumeKey(true, t, t > 1) }
         assertEquals(0, held.volume)

@@ -27,7 +27,7 @@ enum class AlertMode(val label: String) {
     }
 }
 
-/** 只在本次弹窗存续期间保留音量、按键计数和静音状态。 */
+/** 音量只对本轮响铃生效，三击静音持续到本次提醒结束或主动恢复。 */
 data class AlertSession(
     val reminder: Reminder,
     val mode: AlertMode,
@@ -36,16 +36,21 @@ data class AlertSession(
     private val presses: Int = 0,
     private val firstPress: Long = 0L,
 ) {
+    val canRaiseAlarm get() = mode == AlertMode.RING && !muted && !reminder.followUp && volume == 100
+
     fun volumeKey(down: Boolean, time: Long, repeat: Boolean): AlertSession {
-        if (muted) return this
+        if (muted && down) return this
         val level = (volume + if (down) -10 else 10).coerceIn(0, 100)
-        if (!down) return copy(volume = level, presses = 0)
+        if (!down) return copy(volume = level, muted = false, presses = 0, firstPress = 0L)
         if (repeat) return copy(volume = level)
         if (presses == 0 || time - firstPress !in 0L..2000L) {
             return copy(volume = level, presses = 1, firstPress = time)
         }
         return copy(volume = level, presses = presses + 1, muted = presses == 2)
     }
+
+    fun nextRound(cfg: Config): AlertSession =
+        if (muted || mode != AlertMode.RING) this else copy(volume = cfg.volumePercent.coerceIn(0, 100))
 }
 
 /** 操作只对发出提醒的业务日和时段生效。 */

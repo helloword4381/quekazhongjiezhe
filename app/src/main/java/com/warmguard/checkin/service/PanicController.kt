@@ -19,10 +19,12 @@ import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.SoundMode
 import com.warmguard.checkin.data.StateStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 未打卡提醒播放器：
@@ -30,7 +32,7 @@ import kotlinx.coroutines.launch
  * WakeLock 仅在警报期间持有：PARTIAL 保持 CPU，屏幕唤醒锁只短暂持有以点亮屏幕；
  * 停止时立即释放音频焦点、播放器、震动与 WakeLock。
  */
-class PanicController(private val ctx: Context) {
+class PanicController(private val ctx: Context, private val onRoundEnd: (Config) -> Unit) {
 
     private var job: Job? = null
     private var player: MediaPlayer? = null
@@ -85,6 +87,10 @@ class PanicController(private val ctx: Context) {
                 synchronized(this@PanicController) {
                     if (!isActive) return@launch
                     stopSound()
+                }
+                // 在间隔开始时同步重置弹窗和播放器，间隔中再按键仍可调整下一轮。
+                if (session.mode == AlertMode.RING) {
+                    withContext(Dispatchers.Main.immediate) { onRoundEnd(ConfigStore.get(ctx).load()) }
                 }
                 val rest = cfg.ringRestSec.coerceIn(0, 300)
                 if (rest > 0) delay(rest * 1000L)

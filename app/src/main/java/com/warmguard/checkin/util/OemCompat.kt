@@ -71,6 +71,12 @@ object OemCompat {
         safeStart(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
+    fun openSoundSettings(ctx: Context) {
+        if (!safeStart(ctx, Intent(Settings.ACTION_SOUND_SETTINGS))) {
+            safeStart(ctx, Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
     fun openBatteryOptimization(ctx: Context) {
         val direct = Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,

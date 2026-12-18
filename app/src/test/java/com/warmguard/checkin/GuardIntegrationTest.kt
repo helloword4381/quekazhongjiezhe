@@ -21,13 +21,17 @@ import com.warmguard.checkin.data.NoticeDebugStore
 import com.warmguard.checkin.data.RecordStore
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.data.Slot
+import com.warmguard.checkin.data.SoundMode
 import com.warmguard.checkin.service.AlarmScheduler
 import com.warmguard.checkin.service.AlertMode
 import com.warmguard.checkin.service.CheckInNotificationListener
 import com.warmguard.checkin.service.GuardService
+import com.warmguard.checkin.service.PanicController
 import com.warmguard.checkin.service.Reminder
 import com.warmguard.checkin.service.ReminderChoice
 import com.warmguard.checkin.util.Notifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -185,6 +189,74 @@ class GuardIntegrationTest {
             assertTrue(activity.isFinishing)
         } finally {
             popup.pause().stop().destroy()
+        }
+    }
+
+    @Test fun popupHandsVolumeUpToAlarmOnlyOnNewPressAtFullGain() {
+        val audio = app.getSystemService(AudioManager::class.java)
+        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, 1, 0)
+        ConfigStore(app).save(cfg.copy(soundMode = SoundMode.BEEP))
+        send(GuardService.ACTION_START)
+        val popup = Robolectric.buildActivity(ReminderActivity::class.java).setup()
+        try {
+            val activity = popup.get()
+            val up = KeyEvent.KEYCODE_VOLUME_UP
+            val down = KeyEvent.KEYCODE_VOLUME_DOWN
+            fun localKey(key: Int, repeats: Int = 0) {
+                assertTrue(activity.onKeyDown(key, KeyEvent(100, 100, KeyEvent.ACTION_DOWN, key, repeats)))
+                service.onStartCommand(requireNotNull(shadowOf(app).nextStartedService), 0, 4)
+            }
+            assertEquals(AudioManager.STREAM_ALARM, activity.volumeControlStream)
+            localKey(down)
+            assertEquals(90, GuardService.reminder.value?.volume)
+            localKey(up)
+            localKey(up, 1)
+            assertEquals(100, GuardService.reminder.value?.volume)
+            assertTrue(activity.onKeyUp(up, KeyEvent(KeyEvent.ACTION_UP, up)))
+            assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+            // 交回窗口处理，应用不再吞掉音量加，也不直接写系统音量。
+            assertFalse(activity.onKeyDown(up, KeyEvent(KeyEvent.ACTION_DOWN, up)))
+            assertFalse(activity.onKeyUp(up, KeyEvent(KeyEvent.ACTION_UP, up)))
+            repeat(3) { localKey(down) }
+            assertEquals(Slot.MORNING, state.load().mutedSlot)
+            localKey(up)
+            send(GuardService.ACTION_REFRESH)
+            assertFalse(requireNotNull(GuardService.reminder.value).muted)
+            assertNull(state.load().mutedSlot)
+            assertEquals(100, ConfigStore(app).load().volumePercent)
+        } finally {
+            popup.pause().stop().destroy()
+        }
+    }
+
+    @Test fun playbackResetsTemporaryVolumeAtRoundEndAndStopsOnMute() {
+        val settings = cfg.copy(ringDurationSec = 3, ringRestSec = 1, volumePercent = 85, soundMode = SoundMode.BEEP)
+        ConfigStore(app).save(settings)
+        app.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_NORMAL
+        val scope = CoroutineScope(Dispatchers.Main.immediate)
+        var session = Reminder.test().session(settings, DayState(), AlertMode.RING)
+        var rounds = 0
+        lateinit var player: PanicController
+        player = PanicController(app) {
+            rounds++
+            session = session.nextRound(it)
+            player.update(scope, session)
+        }
+        try {
+            player.update(scope, session)
+            session = session.volumeKey(true, 10, false)
+            player.update(scope, session)
+            assertEquals(75, session.volume)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(3100))
+            assertEquals(85, session.volume)
+            assertEquals(1, rounds)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1100))
+            player.update(scope, session.copy(muted = true))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+            assertEquals(1, rounds)
+        } finally {
+            player.stop()
         }
     }
 
