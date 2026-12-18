@@ -9,7 +9,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 enum class ReminderChoice(val label: String) {
-    STOP("我马上去打"),
+    GO("我马上去打"),
     SNOOZE("5分钟后通知我"),
 }
 
@@ -49,25 +49,28 @@ data class AlertSession(
 }
 
 /** 操作只对发出提醒的业务日和时段生效。 */
-data class Reminder(val date: String, val slot: Slot) {
+data class Reminder(val date: String, val slot: Slot, val followUp: Boolean = false) {
     // 正式提醒只会产生上班、下班两种时段。测试独立于业务日和真实打卡状态。
     val isTest get() = slot == Slot.OTHER
-    val title get() = if (isTest) "测试提醒" else "${slot.label}打卡提醒"
+    val title get() = when {
+        isTest -> "测试提醒"
+        followUp -> "还没检测到${slot.label}打卡"
+        else -> "${slot.label}打卡提醒"
+    }
+
+    fun outputMode(system: AlertMode) =
+        if (followUp && system == AlertMode.RING) AlertMode.VIBRATE else system
 
     fun session(cfg: Config, state: DayState, mode: AlertMode) =
-        AlertSession(this, mode, cfg.volumePercent.coerceIn(0, 100),
+        AlertSession(this, outputMode(mode), cfg.volumePercent.coerceIn(0, 100),
             muted = state.date == date && state.mutedSlot == slot)
 
     fun respond(cfg: Config, state: DayState, choice: ReminderChoice, now: Long): DayState {
         if (current(cfg, state, now) != this) return state
-        return when (choice) {
-            ReminderChoice.STOP -> if (slot == Slot.MORNING) {
-                state.copy(morningSilenced = true, snoozeUntil = 0L, mutedSlot = null)
-            } else {
-                state.copy(eveningSilenced = true, snoozeUntil = 0L, mutedSlot = null)
-            }
-            ReminderChoice.SNOOZE -> state.copy(snoozeUntil = now + SNOOZE_MS, mutedSlot = null)
-        }
+        return state.clearReminder().copy(
+            snoozeUntil = now + SNOOZE_MS,
+            followUpSlot = if (choice == ReminderChoice.GO || followUp) slot else null,
+        )
     }
 
     companion object {
@@ -75,18 +78,52 @@ data class Reminder(val date: String, val slot: Slot) {
         const val TEST_MS = 30_000L
         fun test() = Reminder("test-${System.currentTimeMillis()}", Slot.OTHER)
 
-        fun current(cfg: Config, state: DayState, now: Long = System.currentTimeMillis()): Reminder? {
-            if (!cfg.watchEnabled || state.snoozeUntil > now) return null
+        private fun dueSlot(cfg: Config, state: DayState, now: Long): Slot? {
+            if (!cfg.watchEnabled) return null
             val local = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDateTime()
             if (state.date != TimeUtil.businessDate(local, cfg.morningStart).toString()) return null
             val minute = TimeUtil.businessMinutes(local.toLocalTime(), cfg.morningStart)
             return when {
-                !state.morningDone && !state.morningSilenced &&
-                    minute in cfg.morningPanic until cfg.morningPanicUntil -> Reminder(state.date, Slot.MORNING)
-                !state.eveningDone && !state.eveningSilenced &&
-                    minute in cfg.eveningPanic until cfg.eveningPanicUntil -> Reminder(state.date, Slot.EVENING)
+                !state.morningDone && minute in cfg.morningPanic until cfg.morningPanicUntil -> Slot.MORNING
+                !state.eveningDone && minute in cfg.eveningPanic until cfg.eveningPanicUntil -> Slot.EVENING
                 else -> null
             }
         }
+
+        fun current(cfg: Config, state: DayState, now: Long = System.currentTimeMillis()): Reminder? {
+            val slot = dueSlot(cfg, state, now) ?: return null
+            val follow = state.followUpSlot == slot
+            if (state.snoozeUntil > now && (state.followUpSlot == null || follow && state.followUpUntil <= now)) {
+                return null
+            }
+            return Reminder(state.date, slot, follow)
+        }
+
+        /** 到点先保存本轮结束时间和下一轮闹钟，进程重建或刷新不会延长本轮。 */
+        fun advance(cfg: Config, state: DayState, now: Long): DayState {
+            val slot = dueSlot(cfg, state, now)
+            if (state.followUpSlot != null && state.followUpSlot != slot) return state.clearReminder()
+            if ((slot == Slot.MORNING && state.morningSilenced) ||
+                (slot == Slot.EVENING && state.eveningSilenced)
+            ) {
+                return state.copy(morningSilenced = false, eveningSilenced = false,
+                    followUpSlot = slot, snoozeUntil = now + SNOOZE_MS)
+            }
+            if (state.followUpSlot != null) {
+                return when {
+                    state.snoozeUntil <= now -> state.copy(
+                        followUpUntil = now + cfg.ringDurationSec.coerceIn(3, 60) * 1000L,
+                        snoozeUntil = now + SNOOZE_MS, mutedSlot = null,
+                    )
+                    state.followUpUntil in 1L..now -> state.copy(followUpUntil = 0L, mutedSlot = null)
+                    else -> state
+                }
+            }
+            return if (state.snoozeUntil in 1L..now) state.copy(snoozeUntil = 0L) else state
+        }
+
+        fun scheduleSnooze(cfg: Config, state: DayState, now: Long): Boolean =
+            state.snoozeUntil > now &&
+                (state.followUpSlot == null || dueSlot(cfg, state, state.snoozeUntil) == state.followUpSlot)
     }
 }

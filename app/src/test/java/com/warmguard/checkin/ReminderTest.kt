@@ -22,11 +22,51 @@ class ReminderTest {
     private val now = at("2026-12-18T08:12:30")
     private val session = AlertSession(morning, AlertMode.RING, 80)
 
-    @Test fun stopSilencesOnlyThisSlotWithoutRecordingCheckIn() {
-        val stopped = morning.respond(cfg, state, ReminderChoice.STOP, now)
-        assertEquals(state.copy(morningSilenced = true), stopped)
-        assertNull(Reminder.current(cfg, stopped, now + 60_000))
-        assertEquals(evening, Reminder.current(cfg, stopped, at("2026-12-18T23:31")))
+    @Test fun goWaitsFiveMinutesAndRepeatsWithoutSoundEvenWhenIgnored() {
+        var waiting = morning.respond(cfg, state, ReminderChoice.GO, now)
+        assertEquals(state.copy(followUpSlot = Slot.MORNING, snoozeUntil = now + 300_000), waiting)
+        for (cycle in 1..3) {
+            val due = now + cycle * 300_000L
+            assertNull(Reminder.current(cfg, waiting, due - 1))
+            waiting = Reminder.advance(cfg, waiting, due)
+            val follow = requireNotNull(Reminder.current(cfg, waiting, due))
+            assertTrue(follow.followUp)
+            assertEquals(AlertMode.VIBRATE, follow.session(cfg, waiting, AlertMode.RING).mode)
+            assertEquals(AlertMode.VIBRATE, follow.outputMode(AlertMode.VIBRATE))
+            assertEquals(AlertMode.QUIET, follow.outputMode(AlertMode.QUIET))
+            assertEquals(due + 300_000, waiting.snoozeUntil)
+            assertEquals(waiting, Reminder.advance(cfg, waiting, due + 1))
+            waiting = Reminder.advance(cfg, waiting, waiting.followUpUntil)
+            assertNull(Reminder.current(cfg, waiting, due + 60_000))
+        }
+        assertEquals(evening, Reminder.current(cfg, waiting, at("2026-12-18T23:31")))
+    }
+
+    @Test fun noFollowUpAfterCheckInOrWindowEnd() {
+        val wait = morning.respond(cfg, state, ReminderChoice.GO, now)
+        val done = wait.checkedIn(Slot.MORNING, "08:15")
+        assertNull(done.followUpSlot)
+        assertFalse(Reminder.scheduleSnooze(cfg, done, now))
+        assertNull(Reminder.current(cfg, done, now + 300_000))
+        assertEquals(Slot.MORNING, wait.checkedIn(Slot.EVENING, "18:01").followUpSlot)
+        val late = at("2026-12-18T11:59")
+        val last = morning.respond(cfg, state, ReminderChoice.GO, late)
+        assertFalse(Reminder.scheduleSnooze(cfg, last, late))
+        assertEquals(state, Reminder.advance(cfg, last, late + 60_000))
+    }
+
+    @Test fun bothButtonsPreserveQuietFollowUps() {
+        val due = now + 300_000
+        val waiting = morning.respond(cfg, state, ReminderChoice.GO, now)
+        val visible = Reminder.advance(cfg, waiting, due)
+        val popup = requireNotNull(Reminder.current(cfg, visible, due))
+        for (choice in ReminderChoice.entries) {
+            val paused = popup.respond(cfg, visible, choice, due + 2000)
+            assertEquals(due + 302_000, paused.snoozeUntil)
+            assertNull(Reminder.current(cfg, paused, due + 3000))
+            assertEquals(popup, Reminder.current(cfg, paused, due + 302_000))
+        }
+        assertEquals(waiting, Reminder.advance(cfg, state.copy(morningSilenced = true), now))
     }
 
     @Test fun snoozeResumesAfterExactlyFiveMinutesAndCanRepeat() {
@@ -51,11 +91,11 @@ class ReminderTest {
         val late = at("2026-12-18T23:59")
         val paused = evening.respond(cfg, state, ReminderChoice.SNOOZE, late)
         assertEquals(evening, Reminder.current(cfg, paused, late + 300_000))
-        assertEquals(state, morning.respond(cfg, state, ReminderChoice.STOP, late))
+        assertEquals(state, morning.respond(cfg, state, ReminderChoice.GO, late))
         val next = DayState(date = "2026-12-19")
-        assertEquals(next, morning.respond(cfg, next, ReminderChoice.STOP, at("2026-12-19T08:13")))
-        assertEquals(state.copy(eveningSilenced = true),
-            evening.respond(cfg, state, ReminderChoice.STOP, late + 300_000))
+        assertEquals(next, morning.respond(cfg, next, ReminderChoice.GO, at("2026-12-19T08:13")))
+        val wait = evening.respond(cfg, state, ReminderChoice.GO, late)
+        assertEquals(evening.copy(followUp = true), Reminder.current(cfg, wait, late + 300_000))
     }
 
     @Test fun ringerModesMapToExpectedOutputs() {
@@ -84,7 +124,7 @@ class ReminderTest {
         assertFalse(evening.session(cfg, silent, AlertMode.RING).muted)
         val paused = morning.respond(cfg, silent, ReminderChoice.SNOOZE, now)
         assertFalse(morning.session(cfg, paused, AlertMode.RING).muted)
-        assertNull(morning.respond(cfg, silent, ReminderChoice.STOP, now).mutedSlot)
+        assertNull(morning.respond(cfg, silent, ReminderChoice.GO, now).mutedSlot)
     }
 
     @Test fun holdingVolumeDownAdjustsVolumeWithoutMuting() {

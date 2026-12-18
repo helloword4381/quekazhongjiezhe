@@ -133,10 +133,11 @@ class GuardService : Service() {
     private lateinit var panic: PanicController
     private val handler = Handler(Looper.getMainLooper())
     private val endTest = Runnable { finishTest() }
+    private val endFollowUp = Runnable { evaluateAndSchedule() }
     private val modeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val session = currentReminder.value ?: return
-            setSession(session.copy(mode = systemMode()))
+            setSession(session.copy(mode = session.reminder.outputMode(systemMode())))
         }
     }
 
@@ -229,6 +230,7 @@ class GuardService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        handler.removeCallbacks(endFollowUp)
         handler.removeCallbacks(endTest)
         unregisterReceiver(modeReceiver)
         currentReminder.value = null
@@ -248,8 +250,7 @@ class GuardService : Service() {
         val store = StateStore(this)
         val original = ensureToday(store, cfg)
         val now = System.currentTimeMillis()
-        var st = original
-        if (st.snoozeUntil in 1L..now) st = st.copy(snoozeUntil = 0L)
+        var st = Reminder.advance(cfg, original, now)
         if (response != null) {
             val active = Reminder.current(cfg, st, now)
             val choice = ReminderChoice.entries.find { it.name == response.getStringExtra("choice") }
@@ -263,6 +264,10 @@ class GuardService : Service() {
             st = st.copy(mutedSlot = null)
         }
         if (st != original) store.save(st)
+        handler.removeCallbacks(endFollowUp)
+        if (st.followUpUntil > now) {
+            handler.postDelayed(endFollowUp, st.followUpUntil - now)
+        }
         evaluate(cfg, st)
         if (cfg.watchEnabled) {
             AlarmScheduler.scheduleAll(this, cfg, st)
@@ -279,8 +284,9 @@ class GuardService : Service() {
         // 普通刷新不打断测试，真实提醒到点则立即接管弹窗和播放器。
         if (previous?.reminder?.isTest == true && active == null) return
         setSession(active?.let {
-            if (previous?.reminder == it && previous.muted == (st.mutedSlot == it.slot)) previous.copy(mode = systemMode())
-            else it.session(cfg, st, systemMode())
+            if (previous?.reminder == it && previous.muted == (st.mutedSlot == it.slot)) {
+                previous.copy(mode = it.outputMode(systemMode()))
+            } else it.session(cfg, st, systemMode())
         })
 
         updateNotifications(cfg, st, adj, active)
@@ -305,7 +311,14 @@ class GuardService : Service() {
             }
             active != null -> {
                 title = "还没检测到${active.slot.label}打卡"
-                text = "选择“我马上去打”或“5分钟后通知我”"
+                text = if (active.followUp) "本时段后续提醒不响铃，打卡后自动停止"
+                    else "选择“我马上去打”打开云之家"
+            }
+            st.followUpSlot != null -> {
+                title = "等待${st.followUpSlot.label}打卡确认"
+                text = if (Reminder.scheduleSnooze(cfg, st, System.currentTimeMillis()))
+                    "未检测到打卡时，${snoozeClock(st.snoozeUntil)} 再提醒，不响铃"
+                    else "本时段将在 5 分钟内结束，不再追加提醒"
             }
             st.snoozeUntil > System.currentTimeMillis() -> {
                 title = "打卡提醒已暂停"
@@ -319,10 +332,6 @@ class GuardService : Service() {
                 title = "今日打卡已完成"
                 text = "上班 ${st.morningTime} · 下班 ${st.eveningTime}"
             }
-            st.eveningSilenced && adj >= cfg.eveningPanic -> {
-                title = "下班提醒已停止"
-                text = "收到下班打卡通知后仍会自动记录"
-            }
             st.morningDone -> {
                 title = "今日上班已打卡 ${st.morningTime}"
                 text = if (adj < cfg.eveningStart) {
@@ -330,10 +339,6 @@ class GuardService : Service() {
                 } else {
                     "下班打卡监测中（${TimeUtil.fmt(cfg.eveningStart)}-${TimeUtil.fmt(cfg.eveningEnd)}）"
                 }
-            }
-            adj >= cfg.morningPanic && adj < cfg.morningPanicUntil && st.morningSilenced -> {
-                title = "打卡守护中"
-                text = "上班提醒已被手动停止，今天不再响铃"
             }
             adj < cfg.morningStart -> {
                 title = "打卡守护中"
@@ -397,6 +402,7 @@ class GuardService : Service() {
     }
 
     private fun shutdown() {
+        handler.removeCallbacks(endFollowUp)
         handler.removeCallbacks(endTest)
         currentReminder.value = null
         try {

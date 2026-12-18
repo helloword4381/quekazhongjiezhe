@@ -61,7 +61,7 @@ object AlarmScheduler {
         schedule(ctx, REQ_MORNING_END, TYPE_MORNING_END, nextTrigger(now, cfg.morningPanicUntil))
         schedule(ctx, REQ_EVENING_END, TYPE_EVENING_END, nextTrigger(now, cfg.eveningPanicUntil))
 
-        if (st.snoozeUntil > System.currentTimeMillis()) {
+        if (Reminder.scheduleSnooze(cfg, st, System.currentTimeMillis())) {
             schedule(ctx, REQ_SNOOZE, TYPE_SNOOZE, st.snoozeUntil)
         } else {
             cancel(ctx, REQ_SNOOZE)

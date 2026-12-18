@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.DayState
+import com.warmguard.checkin.service.Reminder
 import com.warmguard.checkin.util.OemCompat
 import com.warmguard.checkin.util.TimeUtil
 import java.time.LocalDateTime
@@ -65,7 +66,8 @@ fun HomeScreen(
     val adj = TimeUtil.businessMinutes(now.toLocalTime(), config.morningStart)
     val morningDone = st.morningDone
     val eveningDone = st.eveningDone
-    val remaining = st.snoozeUntil - System.currentTimeMillis()
+    val clock = System.currentTimeMillis()
+    val remaining = if (st.followUpUntil > clock) 0L else st.snoozeUntil - clock
     val enabled = config.watchEnabled && remaining <= 0L
     val morningPanicNow = enabled && !morningDone && !st.morningSilenced &&
         adj >= config.morningPanic && adj < config.morningPanicUntil
@@ -74,9 +76,12 @@ fun HomeScreen(
 
     val hint = when {
         !config.watchEnabled -> "守护已暂停，打开开关后我会继续守着你～"
+        st.followUpSlot != null && remaining > 0L ->
+            if (Reminder.scheduleSnooze(config, st, clock))
+                "等待${st.followUpSlot.label}打卡，${(remaining + 999) / 1000} 秒后再检查，后续不响铃"
+            else "等待${st.followUpSlot.label}打卡，本时段将在 5 分钟内结束"
         remaining > 0L -> "提醒已暂停，${(remaining + 999) / 1000} 秒后重新检查打卡状态"
-        st.morningSilenced && adj < config.eveningStart -> "本次上班提醒已停止，收到打卡通知后仍会记录"
-        st.eveningSilenced && adj >= config.eveningPanic -> "本次下班提醒已停止，收到打卡通知后仍会记录"
+        st.followUpSlot != null -> "尚未检测到${st.followUpSlot.label}打卡，后续每 5 分钟提醒一次，不响铃"
         !perms.notificationAccess -> "请开启通知使用权，才能读取打卡通知"
         !perms.listenerConnected -> "已授权，等待系统连接通知监听服务"
         morningDone && eveningDone -> "今天的两次打卡都完成啦，安心休息吧～"

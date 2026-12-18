@@ -92,7 +92,7 @@ fun SettingsScreen(
                 onClick = onTestReminder,
             )
             Text(
-                "随时试用弹窗、响铃、振动和音量键。测试会跟随系统情景模式，30 秒后自动结束，不改变打卡状态。选“5分钟后通知我”可再测试一次。",
+                "测试持续 30 秒。点“我马上去打”打开云之家并结束测试，点“5分钟后通知我”可再测一次。测试不改变打卡状态，也不会启动循环提醒。",
                 color = WarmBrown, fontSize = 13.sp, lineHeight = 19.sp,
             )
         }

@@ -128,13 +128,17 @@ object Notifier {
     fun panic(ctx: Context, reminder: Reminder): Notification {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val popup = PendingIntent.getActivity(ctx, ID_PANIC, Intent(ctx, ReminderActivity::class.java), flags)
-        fun action(choice: ReminderChoice) = PendingIntent.getForegroundService(
-            ctx, (if (reminder.isTest) 30 else 20) + choice.ordinal,
-            GuardService.responseIntent(ctx, reminder, choice), flags
+        val base = if (reminder.isTest) 30 else 20
+        val go = PendingIntent.getActivity(ctx, base, ReminderActivity.goIntent(ctx, reminder), flags)
+        val snooze = PendingIntent.getForegroundService(
+            ctx, base + 1, GuardService.responseIntent(ctx, reminder, ReminderChoice.SNOOZE), flags
         )
         val title = reminder.title
-        val text = if (reminder.isTest) "本次测试不影响真实打卡，30 秒后自动结束"
-            else "还没检测到${reminder.slot.label}打卡，点此打开提醒"
+        val text = when {
+            reminder.isTest -> "本次测试不影响真实打卡，30 秒后自动结束"
+            reminder.followUp -> "未打卡时每 5 分钟提醒一次，不响铃"
+            else -> "点击“我马上去打”打开云之家"
+        }
         return NotificationCompat.Builder(ctx, CH_PANIC)
             .setSmallIcon(R.drawable.ic_stat_heart)
             .setContentTitle(title)
@@ -147,8 +151,8 @@ object Notifier {
             .setColor(WARM_RED)
             .setContentIntent(popup)
             .setFullScreenIntent(popup, true)
-            .addAction(R.drawable.ic_stat_heart, ReminderChoice.STOP.label, action(ReminderChoice.STOP))
-            .addAction(R.drawable.ic_stat_heart, ReminderChoice.SNOOZE.label, action(ReminderChoice.SNOOZE))
+            .addAction(R.drawable.ic_stat_heart, ReminderChoice.GO.label, go)
+            .addAction(R.drawable.ic_stat_heart, ReminderChoice.SNOOZE.label, snooze)
             .build()
     }
 }

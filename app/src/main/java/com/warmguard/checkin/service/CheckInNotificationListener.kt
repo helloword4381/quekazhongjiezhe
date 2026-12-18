@@ -134,21 +134,10 @@ class CheckInNotificationListener : NotificationListenerService() {
         val store = StateStore(this)
         var st = store.load()
         if (st.date != bDate.toString()) st = DayState(date = bDate.toString())
-        st = when (slot) {
-            Slot.MORNING -> if (st.morningDone) st else st.copy(
-                morningDone = true,
-                morningTime = timeText,
-                morningSilenced = false,
-            )
-            Slot.EVENING -> if (st.eveningDone) st else st.copy(
-                eveningDone = true,
-                eveningTime = timeText,
-                eveningSilenced = false,
-            )
-            Slot.OTHER -> st
+        // 保留第一次打卡时间；补录其他时段不能取消正在等待的提醒。
+        if ((slot == Slot.MORNING && !st.morningDone) || (slot == Slot.EVENING && !st.eveningDone)) {
+            st = st.checkedIn(slot, timeText)
         }
-        // 对应时段的打卡已记录：清除“稍后提醒”倒计时，立即解除警报
-        if (slot != Slot.OTHER) st = st.copy(snoozeUntil = 0L)
         store.save(st)
 
         // 事件通知：立刻停止响铃、更新状态栏并重排下一次定时任务

@@ -52,13 +52,28 @@ data class DayState(
     val date: String = "",                    // 业务日期 yyyy-MM-dd
     val morningDone: Boolean = false,
     val morningTime: String? = null,
-    val morningSilenced: Boolean = false,     // 用户选择“我马上去打”，只停止对应时段的提醒
+    val morningSilenced: Boolean = false,     // 兼容 1.3.5 及之前的停止标记
     val eveningDone: Boolean = false,
     val eveningTime: String? = null,
     val eveningSilenced: Boolean = false,
     val snoozeUntil: Long = 0L,               // 手动“稍后提醒”截止时间戳
     val mutedSlot: Slot? = null,              // 三连按只静音当前提醒，保留弹窗
-)
+    val followUpSlot: Slot? = null,           // 打开云之家后等待确认的时段
+    val followUpUntil: Long = 0L,             // 本轮无声弹窗截止，snoozeUntil 为下一轮开始
+) {
+    fun clearReminder(): DayState = copy(
+        snoozeUntil = 0L, mutedSlot = null, followUpSlot = null, followUpUntil = 0L,
+    )
+
+    fun checkedIn(slot: Slot, time: String): DayState {
+        val updated = when (slot) {
+            Slot.MORNING -> copy(morningDone = true, morningTime = time, morningSilenced = false)
+            Slot.EVENING -> copy(eveningDone = true, eveningTime = time, eveningSilenced = false)
+            Slot.OTHER -> return this
+        }
+        return if (followUpSlot == null || followUpSlot == slot) updated.clearReminder() else updated
+    }
+}
 
 data class CheckInRecord(
     val id: Long,

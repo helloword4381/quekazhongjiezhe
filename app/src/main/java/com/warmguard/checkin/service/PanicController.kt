@@ -136,7 +136,7 @@ class PanicController(private val ctx: Context) {
         if (current == AlertMode.QUIET) return
         wakeScreenBriefly()
         startVibrate()
-        if (current == AlertMode.RING && mode == AlertMode.RING) {
+        if (playing?.followUp != true && current == AlertMode.RING && mode == AlertMode.RING) {
             requestFocus(am)
             if (cfg.soundMode == SoundMode.BEEP) {
                 startBeep(volume)

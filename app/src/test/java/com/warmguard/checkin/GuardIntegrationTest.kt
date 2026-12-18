@@ -4,7 +4,9 @@ import android.app.AlarmManager
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Looper
 import android.os.Process
@@ -18,6 +20,7 @@ import com.warmguard.checkin.data.RecordStore
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.data.Slot
 import com.warmguard.checkin.service.AlarmScheduler
+import com.warmguard.checkin.service.AlertMode
 import com.warmguard.checkin.service.CheckInNotificationListener
 import com.warmguard.checkin.service.GuardService
 import com.warmguard.checkin.service.Reminder
@@ -117,7 +120,7 @@ class GuardIntegrationTest {
         assertEquals(listOf("我马上去打", "5分钟后通知我"), n.actions.map { it.title.toString() })
         send(GuardService.ACTION_REFRESH)
         assertTrue(requireNotNull(GuardService.reminder.value).reminder.isTest)
-        answer(ReminderChoice.STOP)
+        answer(ReminderChoice.GO)
         assertNull(GuardService.reminder.value)
         assertNull(notification)
         assertEquals(saved, state.load())
@@ -157,7 +160,7 @@ class GuardIntegrationTest {
         val test = requireNotNull(GuardService.reminder.value).reminder
         records.clearAndReset(cfg)
         send(GuardService.ACTION_REFRESH)
-        service.onStartCommand(GuardService.responseIntent(app, test, ReminderChoice.STOP), 0, 3)
+        service.onStartCommand(GuardService.responseIntent(app, test, ReminderChoice.GO), 0, 3)
         assertEquals(Reminder(date, Slot.MORNING), GuardService.reminder.value?.reminder)
         assertFalse(state.load().morningSilenced)
     }
@@ -175,11 +178,84 @@ class GuardIntegrationTest {
             }
             assertTrue(requireNotNull(GuardService.reminder.value).muted)
             assertEquals(saved, state.load())
-            answer(ReminderChoice.STOP)
+            answer(ReminderChoice.GO)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
             assertTrue(activity.isFinishing)
         } finally {
             popup.pause().stop().destroy()
+        }
+    }
+
+    @Test fun goNotificationLaunchesCloudAppAndArmsFiveMinuteAlarm() {
+        val cloud = ComponentName("com.kdweibo.client", "com.kdweibo.client.Home")
+        shadowOf(app.packageManager).apply {
+            addActivityIfNotPresent(cloud).exported = true
+            addIntentFilterForActivity(cloud, IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            })
+        }
+        send(GuardService.ACTION_START)
+        val go = shadowOf(requireNotNull(notification).actions.first().actionIntent)
+        assertTrue(go.isActivity)
+        val activity = Robolectric.buildActivity(ReminderActivity::class.java, go.savedIntent).create()
+        try {
+            assertEquals(cloud, shadowOf(app).nextStartedActivity.component)
+            val before = System.currentTimeMillis()
+            service.onStartCommand(requireNotNull(shadowOf(app).nextStartedService), 0, 6)
+            val saved = state.load()
+            assertEquals(Slot.MORNING, saved.followUpSlot)
+            assertFalse(saved.morningDone)
+            assertNull(GuardService.reminder.value)
+            assertNull(notification)
+            assertTrue(saved.snoozeUntil in (before + 300_000)..(System.currentTimeMillis() + 300_000))
+            assertTrue(alarms.any { it.triggerAtMs == saved.snoozeUntil })
+        } finally {
+            activity.destroy()
+        }
+    }
+
+    @Test fun followUpSurvivesRefreshAndCancelsAfterCheckIn() {
+        seedCheckIn()
+        state.save(DayState(date, followUpSlot = Slot.MORNING, snoozeUntil = System.currentTimeMillis() - 1))
+        app.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_NORMAL
+        send(GuardService.ACTION_START)
+        val first = state.load()
+        assertEquals(AlertMode.VIBRATE, GuardService.reminder.value?.mode)
+        assertTrue(alarms.any { it.triggerAtMs == first.snoozeUntil })
+        send(GuardService.ACTION_REFRESH)
+        assertEquals(AlertMode.VIBRATE, GuardService.reminder.value?.mode)
+        assertEquals(first.snoozeUntil, state.load().snoozeUntil)
+        val audio = app.getSystemService(AudioManager::class.java)
+        for ((ringer, expected) in listOf(AudioManager.RINGER_MODE_SILENT to AlertMode.QUIET,
+            AudioManager.RINGER_MODE_NORMAL to AlertMode.VIBRATE)) {
+            audio.ringerMode = ringer
+            app.sendBroadcast(Intent(AudioManager.RINGER_MODE_CHANGED_ACTION))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(expected, GuardService.reminder.value?.mode)
+        }
+        state.save(first.copy(followUpUntil = System.currentTimeMillis() - 1))
+        send(GuardService.ACTION_REFRESH)
+        assertNull(GuardService.reminder.value)
+        assertNull(notification)
+        assertTrue(alarms.any { it.triggerAtMs == first.snoozeUntil })
+        state.save(state.load().checkedIn(Slot.MORNING, "08:18"))
+        send(GuardService.ACTION_REFRESH)
+        assertFalse(alarms.any { it.triggerAtMs == first.snoozeUntil })
+        assertNull(GuardService.reminder.value)
+    }
+
+    @Test fun missingCloudAppStillArmsTheFollowUp() {
+        send(GuardService.ACTION_START)
+        val go = shadowOf(requireNotNull(notification).actions.first().actionIntent).savedIntent
+        val activity = Robolectric.buildActivity(ReminderActivity::class.java, go).create()
+        try {
+            assertNull(shadowOf(app).nextStartedActivity)
+            service.onStartCommand(requireNotNull(shadowOf(app).nextStartedService), 0, 7)
+            assertNull(GuardService.reminder.value)
+            assertEquals(Slot.MORNING, state.load().followUpSlot)
+            assertTrue(alarms.any { it.triggerAtMs == state.load().snoozeUntil })
+        } finally {
+            activity.destroy()
         }
     }
 

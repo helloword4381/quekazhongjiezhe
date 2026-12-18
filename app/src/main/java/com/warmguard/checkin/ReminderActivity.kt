@@ -1,9 +1,12 @@
 package com.warmguard.checkin
 
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -37,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import androidx.core.content.ContextCompat
 import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.service.AlertMode
@@ -57,8 +61,56 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** 锁屏上只显示提醒和两个操作，不能从此页进入打卡记录。 */
 class ReminderActivity : ComponentActivity() {
+    companion object {
+        private const val ACTION_GO = "com.warmguard.checkin.GO_CHECK_IN"
+        fun goIntent(ctx: Context, reminder: Reminder) =
+            Intent(ctx, ReminderActivity::class.java).setAction(ACTION_GO)
+                .putExtra("date", reminder.date).putExtra("slot", reminder.slot.name)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleGo(intent)
+    }
+
+    // 通知按钮直接使用 Activity PendingIntent，避免后台服务尝试拉起其他应用。
+    private fun handleGo(intent: Intent): Boolean {
+        if (intent.action != ACTION_GO) return false
+        val current = GuardService.reminder.value?.reminder
+        val active = current?.takeIf { it.isTest } ?:
+            Reminder.current(ConfigStore.get(this).load(), StateStore(this).load())
+        if (active != null && active.date == intent.getStringExtra("date") &&
+            active.slot.name == intent.getStringExtra("slot")
+        ) {
+            choose(active, ReminderChoice.GO)
+            return true
+        }
+        return false
+    }
+
+    private fun choose(reminder: Reminder, choice: ReminderChoice) {
+        ContextCompat.startForegroundService(this, GuardService.responseIntent(this, reminder, choice))
+        if (choice != ReminderChoice.GO) return
+        val opened = listOf("com.kdweibo.client", "com.kingdee.eas.ttalk").any { pkg ->
+            try {
+                val launch = packageManager.getLaunchIntentForPackage(pkg) ?: return@any false
+                startActivity(launch)
+                true
+            } catch (_: android.content.ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+        if (!opened) {
+            Toast.makeText(this, "无法打开云之家，请检查是否已安装或手动打开", Toast.LENGTH_LONG).show()
+        }
+        finish()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (handleGo(intent)) return
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -92,7 +144,7 @@ class ReminderActivity : ComponentActivity() {
             } else {
                 GuardTheme {
                     ReminderPopup(alert) { choice ->
-                        startService(GuardService.responseIntent(this, alert.reminder, choice))
+                        choose(alert.reminder, choice)
                     }
                 }
             }
@@ -132,8 +184,10 @@ private fun ReminderPopup(alert: AlertSession, choose: (ReminderChoice) -> Unit)
                     .background(WarmOrangeSoft, CircleShape).padding(14.dp), tint = accent)
                 Text(alert.reminder.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(if (alert.reminder.isTest) {
-                    "测试将在 30 秒后结束，不会改变打卡状态。选择“我马上去打”可结束测试，也可选择 5 分钟后再测。"
-                } else "还没检测到${slot}打卡。选择马上去打后，本时段不再提醒，打卡成功后仍会记录。",
+                    "选择“我马上去打”会打开云之家并结束测试，不影响真实提醒。也可选择 5 分钟后再测。"
+                } else if (alert.reminder.followUp) {
+                    "点击“我马上去打”可再次打开云之家。未检测到打卡时，每 5 分钟提醒一次，不响铃。"
+                } else "还没检测到${slot}打卡。点击“我马上去打”打开云之家，5 分钟后若仍未打卡，将无声提醒。",
                     fontSize = 15.sp, lineHeight = 23.sp, textAlign = TextAlign.Center)
                 val status = when {
                     alert.muted -> "本次提醒已静音"
@@ -145,7 +199,7 @@ private fun ReminderPopup(alert: AlertSession, choose: (ReminderChoice) -> Unit)
                     Text("2 秒内连按 3 次音量减可停止响铃和振动", fontSize = 13.sp, textAlign = TextAlign.Center)
                 }
                 for (choice in ReminderChoice.entries) {
-                    val primary = choice == ReminderChoice.STOP
+                    val primary = choice == ReminderChoice.GO
                     Button(
                         onClick = { choose(choice) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),

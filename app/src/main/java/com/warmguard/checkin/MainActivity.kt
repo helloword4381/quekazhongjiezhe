@@ -49,7 +49,6 @@ import com.warmguard.checkin.data.DayState
 import com.warmguard.checkin.data.DebugNotice
 import com.warmguard.checkin.data.NoticeDebugStore
 import com.warmguard.checkin.data.RecordStore
-import com.warmguard.checkin.data.Slot
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.service.CheckInNotificationListener
 import com.warmguard.checkin.service.GuardService
@@ -278,21 +277,7 @@ fun AppRoot() {
                         val stateStore = StateStore(ctx)
                         var st = stateStore.load()
                         if (st.date != bDate) st = DayState(date = bDate)
-                        st = when (slot) {
-                            Slot.MORNING -> st.copy(
-                                morningDone = true,
-                                morningTime = timeText,
-                                morningSilenced = false,
-                                snoozeUntil = 0L,
-                            )
-                            Slot.EVENING -> st.copy(
-                                eveningDone = true,
-                                eveningTime = timeText,
-                                eveningSilenced = false,
-                                snoozeUntil = 0L,
-                            )
-                            Slot.OTHER -> st
-                        }
+                        st = st.checkedIn(slot, timeText)
                         stateStore.save(st)
                         dayState = st
                         records = RecordStore(ctx).all()
@@ -317,7 +302,7 @@ fun AppRoot() {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空记录并重置今日状态？") },
-            text = { Text("所有打卡记录将被永久删除，今日打卡、停止提醒、静音和暂停状态都会重置。若守护已开启且正处于提醒时段，将立即提醒。") },
+            text = { Text("所有打卡记录将被永久删除，今日打卡、循环提醒、静音和暂停状态都会重置。若守护已开启且正处于提醒时段，将立即提醒。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
