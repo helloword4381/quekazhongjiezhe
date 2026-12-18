@@ -451,15 +451,16 @@ class UpdateManager private constructor(context: Context) {
         private const val REPO = "helloword4381/quekazhongjiezhe"
         private const val BRANCH = "main"
 
+        // raw 最新；jsDelivr 适合国内网络（可能有缓存，MD5 校验会拦住旧文件）；ghfast 作为备用代理
         private val VERSION_URLS = listOf(
-            "https://ghfast.top/https://raw.githubusercontent.com/$REPO/$BRANCH/release/version.json",
-            "https://cdn.jsdelivr.net/gh/$REPO@$BRANCH/release/version.json",
             "https://raw.githubusercontent.com/$REPO/$BRANCH/release/version.json",
+            "https://cdn.jsdelivr.net/gh/$REPO@$BRANCH/release/version.json",
+            "https://ghfast.top/https://raw.githubusercontent.com/$REPO/$BRANCH/release/version.json",
         )
         private val APK_URLS = listOf(
-            "https://ghfast.top/https://raw.githubusercontent.com/$REPO/$BRANCH/release/QuKaZhongJieZhe.apk",
-            "https://cdn.jsdelivr.net/gh/$REPO@$BRANCH/release/QuKaZhongJieZhe.apk",
             "https://raw.githubusercontent.com/$REPO/$BRANCH/release/QuKaZhongJieZhe.apk",
+            "https://cdn.jsdelivr.net/gh/$REPO@$BRANCH/release/QuKaZhongJieZhe.apk",
+            "https://ghfast.top/https://raw.githubusercontent.com/$REPO/$BRANCH/release/QuKaZhongJieZhe.apk",
         )
 
         @Volatile

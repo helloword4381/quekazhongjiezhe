@@ -182,7 +182,7 @@ adb shell cmd notification post -S bigtext -t "云之家消息提示" tag "签�
 - 工作流：`.github/workflows/build-apk.yml`，推送 `main` 后自动使用 Secrets 中的正式 keystore 构建 `assembleRelease`，校验签名后把 APK 复制为 `release/QuKaZhongJieZhe.apk`，并生成 `release/version.json`（versionName / versionCode / md5 / downloadUrl）提交回仓库，同时创建 GitHub Release。
 - 客户端（`update/UpdateManager.kt`）：
   1. 启动时静默检查、设置页“检查更新”可手动检查；按 `versionCode` 判断是否有新版本。
-  2. 依次尝试 ghfast → jsDelivr → raw.githubusercontent 三个源读取 `release/version.json`。
+  2. 依次尝试 raw.githubusercontent → jsDelivr → ghfast 代理三个源读取 `release/version.json`。
   3. 点击“下载更新”后断点续传下载 APK，校验 MD5 通过才进入“下载完成”；下载失败会自动切换下一个源。
   4. 点击“立即安装”：首次需要在系统里允许“安装未知应用”，随后通过 FileProvider 调起系统安装器覆盖升级（同签名，打卡记录与设置保留）。
 - 发布新版本流程：修改 `app/build.gradle.kts` 的 `versionCode`（必须递增）与 `versionName` → 提交并推送到 `main` → 等 Actions 构建完成（约几分钟）→ 已装旧版的手机打开应用会自动弹出新版本提示。

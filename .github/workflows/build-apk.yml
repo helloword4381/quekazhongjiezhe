@@ -74,7 +74,7 @@ jobs:
           MD5=$(md5sum "$APK_SRC" | cut -d' ' -f1)
           mkdir -p release
           cp "$APK_SRC" release/QuKaZhongJieZhe.apk
-          printf '{"versionName":"%s","versionCode":%s,"md5":"%s","downloadUrl":"https://ghfast.top/https://raw.githubusercontent.com/helloword4381/quekazhongjiezhe/main/release/QuKaZhongJieZhe.apk"}\n' \
+          printf '{"versionName":"%s","versionCode":%s,"md5":"%s","downloadUrl":"https://raw.githubusercontent.com/helloword4381/quekazhongjiezhe/main/release/QuKaZhongJieZhe.apk"}\n' \
             "$VERSION_NAME" "$VERSION_CODE" "$MD5" > release/version.json
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
