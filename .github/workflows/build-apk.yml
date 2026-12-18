@@ -1,0 +1,108 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - '.github/workflows/build-apk.yml'
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platforms;android-35
+            build-tools;35.0.0
+            build-tools;34.0.0
+            platform-tools
+          accept-android-sdk-licenses: true
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore/queKaRelease.jks
+          printf 'storeFile=keystore/queKaRelease.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+
+      - name: Build Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify signature and publish to release/
+        run: |
+          VERSION_NAME=$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          VERSION_CODE=$(sed -n 's/.*versionCode[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)
+          APK_SRC=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" -type f | head -1)
+          test -n "$APK_SRC"
+          echo "Building v${VERSION_NAME} (${VERSION_CODE}): $APK_SRC"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK_SRC"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK_SRC" | grep -E "^package:|application-label:" | head -3
+
+          MD5=$(md5sum "$APK_SRC" | cut -d' ' -f1)
+          mkdir -p release
+          cp "$APK_SRC" release/QuKaZhongJieZhe.apk
+          printf '{"versionName":"%s","versionCode":%s,"md5":"%s","downloadUrl":"https://ghfast.top/https://raw.githubusercontent.com/helloword4381/quekazhongjiezhe/main/release/QuKaZhongJieZhe.apk"}\n' \
+            "$VERSION_NAME" "$VERSION_CODE" "$MD5" > release/version.json
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "MD5=$MD5" >> "$GITHUB_ENV"
+          echo "release/version.json: $(cat release/version.json)"
+
+      - name: Commit and push release/
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add release/
+          git diff --cached --quiet || git commit -m "release: v${VERSION_NAME} (${VERSION_CODE}) [skip ci]"
+          git pull --rebase origin main || true
+          git push origin HEAD:main
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 缺卡终结者 v${{ env.VERSION_NAME }} (build #${{ github.run_number }})
+          body: |
+            📱 缺卡终结者 自动构建 Android APK
+
+            - 版本：v${{ env.VERSION_NAME }}（versionCode ${{ env.VERSION_CODE }}）
+            - MD5：`${{ env.MD5 }}`
+            - 提交：${{ github.sha }}
+          files: |
+            release/QuKaZhongJieZhe.apk
+            release/version.json
+          generate_release_notes: false
+          make_latest: true

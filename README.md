@@ -1,0 +1,200 @@
+# 缺卡终结者（CloudCheckinGuard）
+
+一个专门盯云之家打卡通知的 Android 应用：**收到打卡通知 → 自动记录时间/地点 → 清除原通知 → 状态栏显示"今日上班已打卡"**；**超过截止时间还没打卡 → 按设定节奏响铃 + 震动轰炸，直到打卡成功或手动停止**。应用显示名称为 **缺卡终结者**。
+
+- 语言：Kotlin + Jetpack Compose（Material 3）
+- 最低系统：Android 8.0（API 26）
+- 目标系统：Android 15（API 35）编译目标，兼容 Android 17 新系统，面向最新国产 ROM（HyperOS / HarmonyOS / ColorOS / OriginOS 等）做了保活与权限跳转适配
+- 界面：奶油白 + 暖橙配色、圆角卡片、爱心图标
+
+---
+
+## 一、默认规则（全部可在设置里改）
+
+| 时段 | 监测窗口（收到打卡即算已打卡） | 未打卡开始提醒 | 提醒截止 |
+| --- | --- | --- | --- |
+| 上午 · 上班 | 02:30 – 08:10 | 08:11 | 12:00 |
+| 下午 · 下班 | 17:30 – 23:20 | 23:30 | 次日 02:00 |
+
+事件驱动逻辑（无后台轮询）：
+
+1. **收到打卡通知**（云之家包名 `com.kdweibo.client` / `com.kingdee.eas.ttalk`，或任意通知文本里同时含"云之家"和关键词"打卡成功/签到成功"）：
+   - 用正则解析 `打卡时间：HH:mm:ss` 与 `打卡地点：…`（解析不到时间就用系统当前时间）
+   - 按打卡时刻归类：落在 `[上班开始, 上班提醒截止)` → 上班；落在 `[下班开始, 下班提醒截止)` → 下班；其余 → 其他（只记录不参与提醒）
+   - 同一业务日 + 同一秒 + 同一时段去重，避免重复记录
+   - 写入记录并持久化当日状态，清除"稍后提醒"倒计时
+   - **立即事件通知前台服务**：停止正在进行的响铃、释放音频焦点 / 震动 / WakeLock、清除提醒通知、刷新状态栏，并重排下一次定时任务
+   - **清除云之家原通知**（`cancelNotification`）
+   - 发一条"已记录 · 今日上班已打卡 08:05"确认通知
+2. **状态栏常驻通知**（低优先级、静默，由前台服务维持）：
+   - 上班已打卡后标题变为 **"今日上班已打卡 08:05"**
+   - 两次都打完 → "今日打卡已完成"
+   - 未打卡时显示"打卡守护中 / 正在监测上班打卡，截止 08:10"
+   - 通知使用权被关闭 / 监听断开时显示"需要通知使用权"并弹出提示
+3. **每日定时检查（AlarmManager 事件）**：
+   - 启动 / 重启 / 设置变更 / 每次事件后，都会注册 4 个每日任务：上班提醒开始（默认 08:11）、上班提醒截止（12:00）、下班提醒开始（23:30）、下班提醒截止（次日 02:00），另加可选的"稍后提醒"一次性任务
+   - 到点由 `AlarmReceiver` 唤醒服务，**直接读取本地记录**：该时段已打卡 → 只更新状态栏正常反馈；无记录 → 启动响铃警报
+   - 使用 `setExactAndAllowWhileIdle(RTC_WAKEUP)` + `USE_EXACT_ALARM`（Android 13+ 自动授予；12/12L 用 `SCHEDULE_EXACT_ALARM`），没有精确闹钟权限时降级为 `setAndAllowWhileIdle`，首页会提示去开启
+4. **未打卡警报期间**：
+   - 每轮：响 `ringDurationSec` 秒 → 静默 `ringRestSec` 秒 → 循环
+   - 仅此时持有 WakeLock：`PARTIAL_WAKE_LOCK` 保持 CPU（最长 4 小时兜底），每轮短暂点亮屏幕（10 秒自动释放）
+   - 同时把闹钟音量拉到设定百分比、请求音频焦点、循环震动（600ms 强振幅脉冲，Android 13+ 以 `USAGE_ALARM` 震动属性触发，不支持自定义振幅时自动降级为默认强度循环）
+   - 声音可选：闹钟铃声 / 铃声 / 蜂鸣器（ToneGenerator）/ 仅震动
+   - 发一条高优先级常驻通知，带两个按钮：**"稍后提醒"（10 分钟，会用一次性闹钟恢复）**、**"我已打卡"（本次业务日不再提醒该时段）**
+   - 收到对应时段打卡通知后自动停止响铃、释放全部资源并清除提醒通知；到截止时间闹钟也会自动停止
+5. **业务日**：凌晨 0 点到 02:30 之间算前一天，这样 23:30 之后的提醒和 00:xx 的下班补卡都能正确归属。
+6. **重启恢复**：`BootReceiver` 在开机 / 应用更新后重新注册全部闹钟并拉起前台服务；若此时正处于未打卡提醒窗口内会立即补响。
+7. **先打卡后授权/安装的回填**：`onListenerConnected` 会扫描通知栏中仍然存在的通知（`activeNotifications`），若发现云之家打卡成功通知会立即补记录、清除原通知、停止正在进行的响铃并刷新状态栏。前提是该打卡通知还留在通知栏；如果已被手动划掉，系统不提供历史通知读取能力，无法补录。
+
+---
+
+## 二、目录结构
+
+```
+CloudCheckinGuard/
+├─ settings.gradle.kts / build.gradle.kts / gradle.properties
+├─ gradlew / gradlew.bat / gradle/wrapper/…
+└─ app/
+   ├─ build.gradle.kts
+   └─ src/main/
+      ├─ AndroidManifest.xml
+      ├─ res/…（主题、图标、通知小图标）
+      └─ java/com/warmguard/checkin/
+         ├─ MainActivity.kt                  单 Activity + 三个 Tab
+         ├─ data/
+         │  ├─ Models.kt                     Config / DayState / CheckInRecord
+         │  ├─ ConfigStore.kt                设置持久化
+         │  └─ RecordStore.kt                状态、记录、最近通知缓存
+         ├─ service/
+         │  ├─ CheckInNotificationListener.kt  通知监听 + 解析 + 去重 + 清除原通知 + 权限断开提示
+         │  ├─ GuardService.kt               前台守护服务（事件驱动，无常驻轮询）
+         │  ├─ AlarmScheduler.kt             每日定时任务注册（AlarmManager）
+         │  ├─ AlarmReceiver.kt              定时任务广播接收
+         │  ├─ PanicController.kt            响铃/震动/亮屏/按需 WakeLock
+         │  └─ BootReceiver.kt               开机 / 更新后恢复闹钟并自启动
+         ├─ ui/
+         │  ├─ Theme.kt / Components.kt      暖心配色与通用控件
+         │  ├─ HomeScreen.kt                 首页：今日状态、倒计时、权限引导
+         │  ├─ RecordsScreen.kt              打卡记录时间线
+         │  └─ SettingsScreen.kt             全部自定义项
+         └─ util/
+            ├─ TimeUtil.kt / Notifier.kt / OemCompat.kt
+```
+
+---
+
+## 三、构建（本机环境已装好，已编译通过）
+
+本机已安装（2026-12-18）：
+- **JDK 17**：`E:\AndroidDev\jdk-17`（Temurin 17.0.21.1，已写入用户环境变量 `JAVA_HOME`）
+- **Android SDK**：`E:\AndroidDev\sdk`（platform-tools、platforms;android-35、build-tools;35.0.0、已接受全部 license，已写入 `ANDROID_HOME` / `ANDROID_SDK_ROOT`）
+- **Gradle 8.9**：由 gradle wrapper 自动下载，缓存目录 `E:\AI_Data\gradle`（沿用系统已有的 `GRADLE_USER_HOME`）
+- 项目内 `local.properties` 已指向 `E:/AndroidDev/sdk`
+
+**已产出正式签名 APK**：`dist/缺卡终结者-v1.3.0.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名"缺卡终结者"，targetSdk 35，versionCode 5 / versionName 1.3.0）。签名信息：
+- Keystore：`keystore/queKaRelease.jks`（alias `quekaz`，RSA 2048，有效期至 2056 年），密码配置在根目录 `keystore.properties`（两者已在 `.gitignore` 中排除，不进入 GitHub；GitHub Actions 通过仓库 Secrets 注入签名）
+- 证书：`CN=QueKaZhongJieZhe, OU=Personal, O=Personal, L=Huaihua, ST=Hunan, C=CN`，APK 使用 v2 签名方案
+- **注意**：正式签名与之前的 debug 签名不同，若手机已装旧 debug 版，需先卸载（会清空应用内记录）再安装正式版；之后 1.1.0 及以后均为同一正式签名，可直接覆盖安装：`adb install -r "dist/缺卡终结者-v1.3.0.apk"`
+- 请妥善保存 `keystore/queKaRelease.jks` 与 `keystore.properties`，以后升级必须用同一签名
+
+重新编译（Git Bash，旧终端需重开以继承新的环境变量）：
+
+```bash
+cd CloudCheckinGuard
+./gradlew.bat assembleRelease   # 产出 app/build/outputs/apk/release/app-release.apk
+```
+
+**方式 A：Android Studio（推荐）**
+
+1. 安装 Android Studio Ladybug（2024.2）或更新版本（自带 JDK 17+ 与 Android SDK）。
+2. `File → Open` 选择 `CloudCheckinGuard` 目录，等待 Gradle Sync（首次会联网下载 Gradle 8.9、AGP 8.7.2、Compose 依赖）。
+3. `Build → Build App Bundle(s) / APK(s) → Build APK(s)`。
+4. 产物：`app/build/outputs/apk/release/app-release.apk`（正式签名），传到手机安装（或 `adb install -r app-release.apk`）。
+
+**方式 B：命令行**
+
+```powershell
+# 需要：JAVA_HOME 指向 JDK 17+；ANDROID_HOME 指向 Android SDK（已装 platform-tools / platforms;android-35 / build-tools;35.x）
+cd CloudCheckinGuard
+.\gradlew.bat assembleDebug
+```
+
+> 说明：首次构建（Gradle 8.9 + AGP 8.7.2 + Compose 依赖下载）耗时约 6 分半，`assembleDebug` 已实测 BUILD SUCCESSFUL；后续增量构建会快很多。
+
+---
+
+## 四、首次使用 · 权限设置（缺一不可）
+
+打开 App 后按 **首页 → "让守护更稳一点"** 的卡片逐项开启（点击就直接跳到对应系统页面）：
+
+| 权限 | 作用 | 不开的后果 |
+| --- | --- | --- |
+| 通知使用权 | 读取 / 清除云之家打卡通知 | 完全无法记录 |
+| 通知权限（Android 13+） | 显示状态与提醒通知 | 看不到状态栏提示 |
+| 电池优化 → 无限制 | 防止后台被冻结 | 可能延迟或漏掉提醒 |
+| 精确闹钟 | 深度休眠时准点触发上下班检查（Android 13+ 默认允许，首页可核对） | 提醒可能被系统延后 |
+| 自启动 / 后台运行 | 开机自启、被杀后恢复 | 重启手机后不再守护 |
+| 最近任务锁定（手动） | 防止一键清理杀掉服务 | 同上 |
+
+国产 ROM 额外手动确认：
+
+- **小米 / Redmi（HyperOS）**：应用信息 → 自启动 允许；省电策略 → 无限制；最近任务下拉 → 锁定
+- **华为 / 荣耀**：应用启动管理 → 改为手动管理，打开"自启动、关联启动、后台活动"
+- **OPPO / 一加 / Realme**：耗电管理 → 允许自启动、允许后台运行 / 完全允许后台行为
+- **vivo / iQOO**：电池 → 后台耗电管理 → 允许后台高耗电；i管家 → 自启动管理
+- 通知使用权在各家系统里的位置名称略有不同（"通知使用权 / 通知读取权限 / 设备与隐私"），用首页按钮跳转最省事
+
+---
+
+## 五、如何测试（不用真的等到 8:11）
+
+**方法 1：改时间窗口**
+在设置里把"上班打卡开始 / 截止 / 未打卡提醒"都改到当前时间前后一两分钟，等状态机触发即可听到提醒；测完改回来。
+
+**方法 2：用 adb 伪造一条云之家通知**（`com.android.shell` 的包名不在列表里，但文本含"云之家"+关键词会被兜底规则命中）：
+
+```bash
+adb shell cmd notification post -S bigtext -t "云之家消息提示" tag "签到手：打卡成功！
+打卡时间：03:31:36
+打卡地点：贵州省毕节市大方县顺德街道破岩口"
+```
+
+发完后应看到：通知被清除 → 弹出"已记录 · 今日上班已打卡 03:31" → 首页状态块变成橙色已打卡。
+
+**方法 3：看真实通知原文**
+设置页最下方"最近收到的通知"会列出最近 6 条捕获到的通知（包名 / 标题 / 正文）。如果云之家升级后改了文案或包名，照着这里的真实内容在"识别规则"里调整包名与关键词即可。
+
+---
+
+## 六、自定义项一览（设置 Tab）
+
+- **打卡时间窗口**：上班开始 / 截止 / 未打卡提醒 / 提醒截止；下班开始 / 截止 / 未打卡提醒 / 提醒截止（点击弹 24 小时时间选择器，"次日"时间会自动保留）
+- **提醒方式**：每轮响铃时长 3–60 秒；两轮静默 0–60 秒；声音（闹钟 / 铃声 / 蜂鸣 / 仅震动）；音量 10–100%；是否震动
+- **监控与保活**：守护总开关；清除云之家原通知；记录后发确认通知；开机自启动（平时不做后台轮询，到点由系统闹钟唤醒）
+- **识别规则**：监控的应用包名（可多个，留空 = 不限包名）；匹配关键词（可多个）
+- **数据**：清空全部打卡记录
+
+---
+
+## 八、自动更新（GitHub 仓库 + Actions）
+
+- 仓库地址：<https://github.com/helloword4381/quekazhongjiezhe>
+- 工作流：`.github/workflows/build-apk.yml`，推送 `main` 后自动使用 Secrets 中的正式 keystore 构建 `assembleRelease`，校验签名后把 APK 复制为 `release/QuKaZhongJieZhe.apk`，并生成 `release/version.json`（versionName / versionCode / md5 / downloadUrl）提交回仓库，同时创建 GitHub Release。
+- 客户端（`update/UpdateManager.kt`）：
+  1. 启动时静默检查、设置页“检查更新”可手动检查；按 `versionCode` 判断是否有新版本。
+  2. 依次尝试 ghfast → jsDelivr → raw.githubusercontent 三个源读取 `release/version.json`。
+  3. 点击“下载更新”后断点续传下载 APK，校验 MD5 通过才进入“下载完成”；下载失败会自动切换下一个源。
+  4. 点击“立即安装”：首次需要在系统里允许“安装未知应用”，随后通过 FileProvider 调起系统安装器覆盖升级（同签名，打卡记录与设置保留）。
+- 发布新版本流程：修改 `app/build.gradle.kts` 的 `versionCode`（必须递增）与 `versionName` → 提交并推送到 `main` → 等 Actions 构建完成（约几分钟）→ 已装旧版的手机打开应用会自动弹出新版本提示。
+- 仓库 Secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`（已配置，对应本地 `keystore/queKaRelease.jks`）。
+
+---
+
+## 七、省电说明与已知限制
+
+- 平时前台服务只维持常驻通知，**不轮询、不持有 WakeLock**；只有打卡通知回调、系统闹钟到点、用户操作这三类事件才会唤醒逻辑。耗电只发生在真正确认未打卡并响铃的警报期间（此时按需持有 WakeLock，结束立即释放）。
+- 提醒依赖"云之家确实发出了通知"。如果云之家被关了通知权限，或者打卡是静默完成的，本应用无法感知。
+- 部分系统（尤其 HarmonyOS / 某些 HyperOS 版本）会限制后台亮屏与音量修改，必要时在系统设置里允许"后台弹出界面 / 显示在其他应用上层"，并确认"勿扰模式"没有拦截闹钟音量。
+- 如果提醒时没有震动：确认设置页 → 提醒方式 → “同时震动”开关已打开，并检查系统“声音与振动”中是否关闭了振动或把振动强度调到最低（应用无法绕过系统振动总开关）。
+- "自启动""最近任务锁定"等设置无法由应用自动检测，首页以中性按钮呈现，需要手动完成一次。
+- 本应用只读取通知内容做本地记录，不联网、不上传任何数据。
