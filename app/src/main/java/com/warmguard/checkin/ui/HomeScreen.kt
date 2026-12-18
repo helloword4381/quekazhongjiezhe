@@ -220,7 +220,7 @@ fun HomeScreen(
         WhiteCard(modifier = Modifier.fillMaxWidth()) {
             PermRow(
                 title = "通知使用权",
-                subtitle = "读取云之家和微信的打卡通知（必须）",
+                subtitle = "仅解析监控列表中应用的通知（必须）",
                 ok = perms.notificationAccess,
                 actionLabel = "去开启",
                 onAction = { OemCompat.openNotificationAccess(ctx) },

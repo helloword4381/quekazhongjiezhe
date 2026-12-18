@@ -16,6 +16,8 @@ import com.warmguard.checkin.data.CheckInRecord
 import com.warmguard.checkin.data.Config as GuardConfig
 import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.DayState
+import com.warmguard.checkin.data.DebugNotice
+import com.warmguard.checkin.data.NoticeDebugStore
 import com.warmguard.checkin.data.RecordStore
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.data.Slot
@@ -273,6 +275,79 @@ class GuardIntegrationTest {
         service.onStartCommand(intent, 0, 5)
         assertTrue(requireNotNull(GuardService.reminder.value).reminder.isTest)
         assertEquals(saved, state.load())
+    }
+
+    @Test fun excludedNotificationsAreNeverOpenedOnDeliveryOrBackfill() {
+        val cloud = "com.kdweibo.client"
+        ConfigStore(app).save(cfg.copy(watchPackages = setOf(cloud), cancelOriginal = false))
+        val listener = Robolectric.buildService(CheckInNotificationListener::class.java).create()
+        try {
+            val payload = Notification.Builder(app, "attendance")
+                .setContentTitle("云之家").setContentText("打卡成功，打卡时间：08:02:00").build()
+            var reads = 0
+            @Suppress("DEPRECATION")
+            fun notice(pkg: String) = object : StatusBarNotification(
+                pkg, pkg, 42, null, 12345, 0, 0, payload, Process.myUserHandle(), System.currentTimeMillis()
+            ) {
+                override fun getNotification(): Notification {
+                    reads++
+                    return super.getNotification()
+                }
+            }
+            val service = listener.get()
+            val excluded = notice("com.tencent.mm")
+            val allowed = notice(cloud)
+            // Android 构造通知时会读取分组信息，只统计交给监听服务后的访问。
+            reads = 0
+            shadowOf(service).addActiveNotification(excluded)
+            service.onNotificationPosted(excluded)
+            service.onListenerConnected()
+            assertEquals(0, reads)
+            assertTrue(NoticeDebugStore.load(app).isEmpty())
+            assertTrue(records.all().isEmpty())
+            assertFalse(state.load().morningDone)
+
+            shadowOf(service).addActiveNotification(allowed)
+            service.onListenerConnected()
+            assertEquals(1, reads)
+            assertEquals(cloud, records.all().single().packageName)
+            assertTrue(NoticeDebugStore.load(app).isEmpty())
+            service.onNotificationPosted(allowed)
+            assertEquals(cloud, NoticeDebugStore.load(app).single().pkg)
+
+            ConfigStore(app).save(cfg.copy(watchPackages = emptySet()))
+            service.onNotificationPosted(allowed)
+            assertEquals(2, reads)
+            assertTrue(NoticeDebugStore.load(app).isEmpty())
+            assertTrue(records.all().single().rawText.isEmpty())
+            assertTrue(state.load().morningDone)
+        } finally {
+            listener.destroy()
+        }
+    }
+
+    @Test fun upgradeAndListEditsPurgeOtherAppsEvenIfAddedAgain() {
+        val cloud = "com.kdweibo.client"
+        val wechat = "com.tencent.mm"
+        val keep = DebugNotice(cloud, "云之家", "普通通知", 1)
+        val drop = DebugNotice(wechat, "微信", "旧消息", 2)
+        val cache = app.getSharedPreferences("guard_debug", 0)
+        cache.edit().putString("debug_notices", NoticeDebugStore.encode(listOf(drop, keep))).apply()
+        app.getSharedPreferences("guard_config", 0).edit().clear().putString("watchPackages", cloud).apply()
+        val store = ConfigStore(app)
+        assertEquals(setOf(cloud), store.load().watchPackages)
+        assertFalse(cache.getString("debug_notices", null)!!.contains("旧消息"))
+        NoticeDebugStore.add(app, drop)
+        store.save(cfg)
+        assertEquals(listOf(keep), NoticeDebugStore.load(app))
+        NoticeDebugStore.add(app, drop)
+        assertEquals(listOf(drop, keep), NoticeDebugStore.load(app))
+        store.save(cfg.copy(watchPackages = setOf(cloud)))
+        store.save(cfg)
+        assertEquals(listOf(keep), NoticeDebugStore.load(app))
+        store.save(cfg.copy(watchPackages = emptySet()))
+        assertFalse(cache.contains("debug_notices"))
+        assertTrue(store.load().watchPackages.isEmpty())
     }
 
     @Test fun clearedNotificationIsIgnoredButNewCheckInStillWorks() {

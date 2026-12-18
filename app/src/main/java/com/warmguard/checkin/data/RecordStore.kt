@@ -114,6 +114,19 @@ class RecordStore(context: Context) {
         prefs.edit().putString(KEY, arr.toString()).apply()
     }
 
+    /** 保留历史打卡时间、地点和状态，移除已不在监控范围内的通知原文。 */
+    internal fun removeUnwatchedText(allowed: Set<String>) {
+        val raw = prefs.getString(KEY, null) ?: return
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val pkg = item.optString("pkg")
+            if (pkg != "manual" && pkg !in allowed && item.remove("raw") != null) changed = true
+        }
+        if (changed) prefs.edit().putString(KEY, arr.toString()).apply()
+    }
+
     fun clearAndReset(cfg: Config): DayState {
         val empty = DayState(date = TimeUtil.businessDate(LocalDateTime.now(), cfg.morningStart).toString())
         prefs.edit().remove(KEY).putLong(CLEARED_AT, System.currentTimeMillis()).apply()
@@ -137,15 +150,27 @@ class RecordStore(context: Context) {
     }
 }
 
-/** 最近收到的通知原文缓存，方便核对云之家的真实包名和文案格式 */
+/** 只缓存当前监控列表内的最近通知。 */
 object NoticeDebugStore {
     private const val KEY = "debug_notices"
     private const val MAX = 6
 
     fun add(ctx: Context, notice: DebugNotice) {
+        val cfg = ConfigStore.get(ctx).load()
+        if (!cfg.watchEnabled || notice.pkg == ctx.packageName || notice.pkg !in cfg.watchPackages) return
+        val previous = readAllowed(ctx, cfg.watchPackages)
+        write(ctx, listOf(notice) + previous)
+    }
+
+    internal fun retainOnly(ctx: Context, allowed: Set<String>) {
+        write(ctx, readAllowed(ctx, allowed))
+    }
+
+    private fun write(ctx: Context, notices: List<DebugNotice>) {
         val prefs = ctx.applicationContext
             .getSharedPreferences("guard_debug", Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY, encode(listOf(notice) + load(ctx))).apply()
+        if (notices.isEmpty()) prefs.edit().remove(KEY).apply()
+        else prefs.edit().putString(KEY, encode(notices)).apply()
     }
 
     internal fun encode(notices: List<DebugNotice>): String {
@@ -162,10 +187,13 @@ object NoticeDebugStore {
         return arr.toString()
     }
 
-    fun load(ctx: Context): List<DebugNotice> {
+    fun load(ctx: Context): List<DebugNotice> = readAllowed(ctx, ConfigStore.get(ctx).load().watchPackages)
+
+    private fun readAllowed(ctx: Context, allowed: Set<String>): List<DebugNotice> {
         val prefs = ctx.applicationContext
             .getSharedPreferences("guard_debug", Context.MODE_PRIVATE)
         return decode(prefs.getString(KEY, "[]") ?: "[]")
+            .filter { it.pkg != ctx.packageName && it.pkg in allowed }
     }
 
     internal fun decode(raw: String): List<DebugNotice> {

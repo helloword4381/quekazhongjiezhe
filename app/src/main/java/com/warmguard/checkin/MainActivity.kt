@@ -197,6 +197,7 @@ fun AppRoot() {
 
     val updateConfig: (Config) -> Unit = { new ->
         store.save(new)
+        if (new.watchPackages != config.watchPackages) debugNotices = NoticeDebugStore.load(ctx)
         config = new
         // 设置变更后立即重新评估并重排闹钟
         if (new.watchEnabled) GuardService.refresh(ctx) else GuardService.stop(ctx)

@@ -4,25 +4,24 @@ import android.content.Context
 
 class ConfigStore(context: Context) {
 
-    private val prefs = context.applicationContext
-        .getSharedPreferences("guard_config", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("guard_config", Context.MODE_PRIVATE)
+
+    private fun pruneNotices(packages: Set<String>) {
+        val allowed = packages - app.packageName
+        NoticeDebugStore.retainOnly(app, allowed)
+        RecordStore(app).removeUnwatchedText(allowed)
+    }
 
     fun load(): Config {
         val d = Config()
         val pkgs = prefs.getString(K_PKGS, null)
         val kws = prefs.getString(K_KWS, null)
-        var packages = pkgs?.split(SEP)?.filter { it.isNotBlank() }?.toSet() ?: d.watchPackages
-        // 旧版本升级：把微信（com.tencent.mm）加入已有监控包名列表（用户主动留空=不限的保持不变）
-        if (pkgs != null && !prefs.getBoolean(K_WECHAT_MIGRATED, false)) {
-            if (packages.isNotEmpty() && WECHAT_PKG !in packages) {
-                packages = packages + WECHAT_PKG
-                prefs.edit()
-                    .putString(K_PKGS, packages.joinToString(SEP))
-                    .putBoolean(K_WECHAT_MIGRATED, true)
-                    .apply()
-            } else {
-                prefs.edit().putBoolean(K_WECHAT_MIGRATED, true).apply()
-            }
+        val packages = pkgs?.split(SEP)?.filter { it.isNotBlank() }?.toSet() ?: d.watchPackages
+        // 首次读取旧配置即清理，后台服务先于设置页启动时同样生效。
+        if (!prefs.getBoolean(K_SCOPED_NOTICES, false)) {
+            pruneNotices(packages)
+            prefs.edit().putBoolean(K_SCOPED_NOTICES, true).apply()
         }
         return Config(
             watchPackages = packages,
@@ -48,6 +47,7 @@ class ConfigStore(context: Context) {
     }
 
     fun save(c: Config) {
+        if (load().watchPackages != c.watchPackages) pruneNotices(c.watchPackages)
         prefs.edit()
             .putString(K_PKGS, c.watchPackages.joinToString(SEP))
             .putString(K_KWS, c.keywords.joinToString(SEP))
@@ -68,13 +68,11 @@ class ConfigStore(context: Context) {
             .putBoolean(K_CONFIRM, c.confirmNotification)
             .putBoolean(K_AUTOSTART, c.autoStart)
             .putBoolean(K_ENABLED, c.watchEnabled)
-            .putBoolean(K_WECHAT_MIGRATED, true)
             .apply()
     }
 
     companion object {
         private const val SEP = "\u0001"
-        private const val WECHAT_PKG = "com.tencent.mm"
         private const val K_PKGS = "watchPackages"
         private const val K_KWS = "keywords"
         private const val K_M_START = "morningStart"
@@ -94,7 +92,7 @@ class ConfigStore(context: Context) {
         private const val K_CONFIRM = "confirmNotification"
         private const val K_AUTOSTART = "autoStart"
         private const val K_ENABLED = "watchEnabled"
-        private const val K_WECHAT_MIGRATED = "wechatPkgMigrated_v1"
+        private const val K_SCOPED_NOTICES = "scopedNotices_v1"
 
         fun get(context: Context) = ConfigStore(context)
     }

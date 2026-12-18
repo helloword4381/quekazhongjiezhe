@@ -35,8 +35,11 @@ class NotificationTest {
         assertEquals("打卡成功", matchNotice(cloud, "上班打卡成功", config).keyword)
         assertEquals("签到成功", matchNotice(wechat, "考勤\n签到成功", config).keyword)
         assertEquals("包名不在监控范围", matchNotice("other", "打卡成功", config).result)
-        assertEquals("打卡成功", matchNotice("other", "云之家 打卡成功", config).keyword)
-        assertEquals("打卡成功", matchNotice("other", "打卡成功", config.copy(watchPackages = emptySet())).keyword)
+        assertNull(matchNotice("other", "云之家 打卡成功", config).keyword)
+        assertNull(matchNotice(cloud, "打卡成功", config.copy(watchPackages = emptySet())).keyword)
+        val custom = config.copy(watchPackages = setOf("other"))
+        assertEquals("打卡成功", matchNotice("other", "打卡成功", custom).keyword)
+        assertNull(matchNotice(wechat, "云之家 打卡成功", custom).keyword)
     }
 
     @Test fun missingTextAndMissingKeywordsAreDistinct() {

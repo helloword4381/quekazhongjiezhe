@@ -43,7 +43,8 @@ class CheckInNotificationListener : NotificationListenerService() {
         if (!cfg.watchEnabled) return
 
         val pkg = sbn.packageName
-        if (pkg == packageName) return
+        // 实时通知和补扫都先核对来源，范围外的通知不访问标题、正文或消息列表。
+        if (pkg == packageName || pkg !in cfg.watchPackages) return
 
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -191,6 +192,7 @@ class CheckInNotificationListener : NotificationListenerService() {
         val cfg = ConfigStore.get(this).load()
         if (!cfg.watchEnabled) return
         RecordStore(this).repairLegacyClear(cfg)
+        if (cfg.watchPackages.isEmpty()) return
         val active = try {
             activeNotifications
         } catch (e: Exception) {

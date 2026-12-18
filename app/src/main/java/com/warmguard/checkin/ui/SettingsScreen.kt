@@ -211,7 +211,7 @@ fun SettingsScreen(
         WhiteCard(modifier = Modifier.fillMaxWidth()) {
             ClickRow(
                 title = "监控的应用包名",
-                value = if (config.watchPackages.isEmpty()) "不限" else "${config.watchPackages.size} 个",
+                value = if (config.watchPackages.isEmpty()) "未选择应用" else "${config.watchPackages.size} 个",
                 onClick = { editField = "packages" },
             )
             ClickRow(
@@ -220,7 +220,7 @@ fun SettingsScreen(
                 onClick = { editField = "keywords" },
             )
             Text(
-                text = "默认监控云之家（com.kdweibo.client / com.kingdee.eas.ttalk）和微信（com.tencent.mm）。只要通知里出现关键词（如“打卡成功”）就会记录；如果通知文本含“云之家”，即使包名不在列表里也会识别。微信通知识别后不会清除原消息。",
+                text = "仅解析列表中应用的通知，匹配到关键词后记录打卡。默认包含云之家（com.kdweibo.client / com.kingdee.eas.ttalk）和微信（com.tencent.mm）。移除应用会清除它的通知原文，保留打卡记录。",
                 color = WarmBrownSoft,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
@@ -228,14 +228,15 @@ fun SettingsScreen(
         }
 
         // ---------- 最近通知（调试） ----------
-        SectionTitle("最近收到的通知")
+        SectionTitle("监控应用的最近通知")
         WhiteCard(modifier = Modifier.fillMaxWidth()) {
             val ctx = LocalContext.current
             val status = when {
                 !config.watchEnabled -> "守护已暂停，请先开启打卡守护"
+                config.watchPackages.isEmpty() -> "未选择监控应用，无法自动识别打卡"
                 !perms.notificationAccess -> "未授权通知使用权"
                 !perms.listenerConnected -> "已授权，监听未连接。若持续未连接，请重新开关通知使用权。"
-                else -> "监听已连接，以下仅显示最近 6 条新通知"
+                else -> "监听已连接，仅保留监控应用最近 6 条新通知的摘要"
             }
             Text(status, color = WarmOrangeDeep, fontSize = 13.sp)
             if (config.watchEnabled && (!perms.notificationAccess || !perms.listenerConnected)) {
@@ -245,7 +246,7 @@ fun SettingsScreen(
             }
             if (debugNotices.isEmpty()) {
                 Text(
-                    text = "暂无新通知。连接后，可用一条普通微信通知测试。补扫的旧通知不显示在这里。",
+                    text = "暂无新通知。可用列表中的应用发送一条通知测试。补扫的旧通知不显示在这里。",
                     color = WarmBrownSoft,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
@@ -329,7 +330,7 @@ fun SettingsScreen(
         "packages" -> EditTextDialog(
             title = "监控的应用包名",
             initial = config.watchPackages.joinToString("\n"),
-            hint = "每行一个包名，留空表示不限",
+            hint = "每行一个包名，留空则不监控任何应用",
             onDismiss = { editField = null },
         ) { raw ->
             val set = raw.split('\n', ',', '，', ' ', ';')
