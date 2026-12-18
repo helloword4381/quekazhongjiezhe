@@ -1,5 +1,6 @@
 package com.warmguard.checkin.util
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import com.warmguard.checkin.service.CheckInNotificationListener
 
 /** 国产 ROM 权限跳转兼容层 */
 object OemCompat {
@@ -15,10 +17,13 @@ object OemCompat {
 
     /** 通知使用权是否已开启 */
     fun hasNotificationAccess(ctx: Context): Boolean {
+        val listener = ComponentName(ctx, CheckInNotificationListener::class.java)
+        if (Build.VERSION.SDK_INT >= 27) {
+            return ctx.getSystemService(NotificationManager::class.java)
+                .isNotificationListenerAccessGranted(listener)
+        }
         val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
-            ?: return false
-        val pkg = ctx.packageName
-        return flat.split(':').any { it.startsWith("$pkg/") }
+        return flat.orEmpty().split(':').any { ComponentName.unflattenFromString(it) == listener }
     }
 
     fun isIgnoringBatteryOptimizations(ctx: Context): Boolean {

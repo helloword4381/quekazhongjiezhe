@@ -1,18 +1,24 @@
 package com.warmguard.checkin.service
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import com.warmguard.checkin.data.CheckInRecord
 import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.DayState
+import com.warmguard.checkin.data.DebugNotice
 import com.warmguard.checkin.data.NoticeDebugStore
 import com.warmguard.checkin.data.RecordStore
 import com.warmguard.checkin.data.Slot
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.util.Notifier
+import com.warmguard.checkin.util.OemCompat
 import java.time.LocalDateTime
 
 /**
@@ -47,26 +53,35 @@ class CheckInNotificationListener : NotificationListenerService() {
             ?.joinToString("\n").orEmpty()
         // 兼容微信等 MessagingStyle 通知：正文可能在 EXTRA_MESSAGES 的消息列表里
         val messages = try {
-            @Suppress("DEPRECATION")
-            val arr = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-            Notification.MessagingStyle.Message.getMessagesFromBundleArray(arr)
-                .mapNotNull { it.text?.toString() }
-                .joinToString("\n")
+            if (!extras.containsKey(Notification.EXTRA_MESSAGES)) {
+                ""
+            } else if (Build.VERSION.SDK_INT >= 30) {
+                @Suppress("DEPRECATION")
+                val arr = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                Notification.MessagingStyle.Message.getMessagesFromBundleArray(arr)
+                    .joinToString("\n") { it.text.toString() }
+            } else {
+                NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification)
+                    ?.messages.orEmpty().joinToString("\n") { it.text.toString() }
+            }
         } catch (_: Exception) {
             ""
         }
-        val all = listOf(title, text, big, lines, messages)
+        val sub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+        val expandedTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString().orEmpty()
+        val all = listOf(title, text, big, lines, messages, sub, expandedTitle)
             .filter { it.isNotBlank() }
+            .distinct()
             .joinToString("\n")
-        if (all.isBlank()) return
-
-        // 缓存最近通知原文，方便用户在设置页核对包名与文案（回填旧通知时不重复记录）
-        if (!fromBackfill) NoticeDebugStore.add(this, pkg, title, text.ifBlank { big })
-
-        val keyword = cfg.keywords.firstOrNull { all.contains(it) } ?: return
-        val pkgMatched = cfg.watchPackages.isEmpty() || pkg in cfg.watchPackages
-        val vendorMatched = all.contains("云之家")
-        if (!pkgMatched && !vendorMatched) return
+        val match = matchNotice(pkg, all, cfg)
+        if (!fromBackfill) {
+            val body = listOf(text, big, lines, messages, sub).firstOrNull { it.isNotBlank() }.orEmpty()
+            val notice = DebugNotice(pkg, title.ifBlank { expandedTitle }, body, sbn.postTime, match.result)
+            // 调试缓存异常不能阻断正常入库。
+            runCatching { NoticeDebugStore.add(this, notice) }
+                .onFailure { Log.w(TAG, "debug cache failed", it) }
+        }
+        val keyword = match.keyword ?: return
 
         // 解析打卡时刻
         val parsed = parseCheckTime(all)
@@ -161,6 +176,7 @@ class CheckInNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = true
         try {
             Notifier.cancelWarn(this)
             // 先安装后补授权 / 先打卡后开启守护：检查状态栏里仍存在的云之家打卡通知并补记录
@@ -175,6 +191,7 @@ class CheckInNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        connected = false
         retryHandler.removeCallbacks(retryBackfill)
         super.onDestroy()
     }
@@ -201,6 +218,8 @@ class CheckInNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        connected = false
+        retryHandler.removeCallbacks(retryBackfill)
         try {
             if (ConfigStore.get(this).load().watchEnabled) {
                 // 监听被系统解绑 / 权限被收回：提示用户重新授权，并恢复监听绑定
@@ -209,7 +228,7 @@ class CheckInNotificationListener : NotificationListenerService() {
                     "通知使用权已断开",
                     "打卡守护无法读取云之家打卡通知，点击打开应用重新开启通知使用权"
                 )
-                requestRebind(android.content.ComponentName(this, CheckInNotificationListener::class.java))
+                if (OemCompat.hasNotificationAccess(this)) reconnect(this)
                 GuardService.refresh(this)
             }
         } catch (e: Exception) {
@@ -268,5 +287,19 @@ class CheckInNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "CheckInListener"
+
+        // 监听服务和 Activity 在同一进程中，连接状态随进程重置。
+        @Volatile
+        var connected = false
+            private set
+
+        fun reconnect(ctx: Context) {
+            if (connected) return
+            try {
+                requestRebind(ComponentName(ctx, CheckInNotificationListener::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "requestRebind failed", e)
+            }
+        }
     }
 }

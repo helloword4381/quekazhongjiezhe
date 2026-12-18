@@ -79,4 +79,5 @@ data class DebugNotice(
     val title: String,
     val text: String,
     val at: Long,
+    val result: String = "",
 )

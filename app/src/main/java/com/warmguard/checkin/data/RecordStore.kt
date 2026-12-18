@@ -120,43 +120,48 @@ object NoticeDebugStore {
     private const val KEY = "debug_notices"
     private const val MAX = 6
 
-    fun add(ctx: Context, pkg: String, title: String, text: String) {
-        if (title.isBlank() && text.isBlank()) return
-        if (pkg == ctx.packageName) return
+    fun add(ctx: Context, notice: DebugNotice) {
         val prefs = ctx.applicationContext
             .getSharedPreferences("guard_debug", Context.MODE_PRIVATE)
-        val old = try {
-            val arr = JSONArray(prefs.getString(KEY, "[]"))
-            (0 until arr.length()).map { arr.getString(it) }
-        } catch (e: Exception) {
-            emptyList()
+        prefs.edit().putString(KEY, encode(listOf(notice) + load(ctx))).apply()
+    }
+
+    internal fun encode(notices: List<DebugNotice>): String {
+        val arr = JSONArray()
+        for (n in notices.take(MAX)) {
+            arr.put(JSONObject().apply {
+                put("pkg", n.pkg)
+                put("title", n.title.take(60))
+                put("text", n.text.take(160))
+                put("at", n.at)
+                put("result", n.result)
+            })
         }
-        val entry = JSONObject()
-        entry.put("pkg", pkg)
-        entry.put("title", title.take(60))
-        entry.put("text", text.take(160))
-        entry.put("at", System.currentTimeMillis())
-        val raw = entry.toString()
-        val newList = (listOf(raw) + old.filter { it != raw }).take(MAX)
-        prefs.edit().putString(KEY, JSONArray(newList).toString()).apply()
+        return arr.toString()
     }
 
     fun load(ctx: Context): List<DebugNotice> {
         val prefs = ctx.applicationContext
             .getSharedPreferences("guard_debug", Context.MODE_PRIVATE)
-        return try {
-            val arr = JSONArray(prefs.getString(KEY, "[]"))
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                DebugNotice(
-                    pkg = o.optString("pkg"),
-                    title = o.optString("title"),
-                    text = o.optString("text"),
-                    at = o.optLong("at"),
-                )
-            }
-        } catch (e: Exception) {
-            emptyList()
+        return decode(prefs.getString(KEY, "[]") ?: "[]")
+    }
+
+    internal fun decode(raw: String): List<DebugNotice> {
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            // 兼容 1.3.2 及之前写入的 JSON 字符串数组，单条损坏不影响其他通知。
+            val o = when (val value = arr.opt(i)) {
+                is JSONObject -> value
+                is String -> runCatching { JSONObject(value) }.getOrNull()
+                else -> null
+            } ?: return@mapNotNull null
+            DebugNotice(
+                pkg = o.optString("pkg").ifBlank { return@mapNotNull null },
+                title = o.optString("title"),
+                text = o.optString("text"),
+                at = o.optLong("at"),
+                result = o.optString("result"),
+            )
         }
     }
 }

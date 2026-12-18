@@ -93,10 +93,10 @@ CloudCheckinGuard/
 - **Gradle 8.9**：由 gradle wrapper 自动下载，缓存目录 `E:\AI_Data\gradle`（沿用系统已有的 `GRADLE_USER_HOME`）
 - 项目内 `local.properties` 已指向 `E:/AndroidDev/sdk`
 
-**已产出正式签名 APK**：`dist/缺卡终结者-v1.3.2.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名"缺卡终结者"，targetSdk 35，versionCode 7 / versionName 1.3.2）。签名信息：
+本地正式签名 APK 为 `dist/缺卡终结者-v1.3.3.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名“缺卡终结者”，targetSdk 35，versionCode 8 / versionName 1.3.3）。
 - Keystore：`keystore/queKaRelease.jks`（alias `quekaz`，RSA 2048，有效期至 2056 年），密码配置在根目录 `keystore.properties`（两者已在 `.gitignore` 中排除，不进入 GitHub；GitHub Actions 通过仓库 Secrets 注入签名）
 - 证书：`CN=QueKaZhongJieZhe, OU=Personal, O=Personal, L=Huaihua, ST=Hunan, C=CN`，APK 使用 v2 签名方案
-- **注意**：正式签名与之前的 debug 签名不同，若手机已装旧 debug 版，需先卸载（会清空应用内记录）再安装正式版；之后 1.1.0 及以后均为同一正式签名，可直接覆盖安装：`adb install -r "dist/缺卡终结者-v1.3.2.apk"`
+- 正式版与旧 debug 版签名不同。已安装 1.1.0 及以后同签名正式版的用户可直接覆盖安装，命令为 `adb install -r "dist/缺卡终结者-v1.3.3.apk"`。卸载旧 debug 版会清空应用内记录。
 - 请妥善保存 `keystore/queKaRelease.jks` 与 `keystore.properties`，以后升级必须用同一签名
 
 重新编译（Git Bash，旧终端需重开以继承新的环境变量）：
@@ -164,7 +164,7 @@ adb shell cmd notification post -S bigtext -t "云之家消息提示" tag "签�
 发完后应看到：通知被清除 → 弹出"已记录 · 今日上班已打卡 03:31" → 首页状态块变成橙色已打卡。
 
 **方法 3：看真实通知原文**
-设置页最下方"最近收到的通知"会列出最近 6 条捕获到的通知（包名 / 标题 / 正文）。如果云之家升级后改了文案或包名，照着这里的真实内容在"识别规则"里调整包名与关键词即可。
+从 1.3.3 起，设置页的“最近收到的通知”会显示监听连接状态和最近 6 条新通知。若已授权但持续未连接，可重新开关通知使用权。连接后，先用一条普通微信通知验证接收情况，再根据打卡通知的包名、文字和匹配结果调整“识别规则”。补扫的旧通知不会加入这个列表。
 
 ---
 

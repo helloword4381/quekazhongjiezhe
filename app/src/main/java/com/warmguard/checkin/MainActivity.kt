@@ -46,6 +46,7 @@ import com.warmguard.checkin.data.NoticeDebugStore
 import com.warmguard.checkin.data.RecordStore
 import com.warmguard.checkin.data.Slot
 import com.warmguard.checkin.data.StateStore
+import com.warmguard.checkin.service.CheckInNotificationListener
 import com.warmguard.checkin.service.GuardService
 import com.warmguard.checkin.ui.GuardTheme
 import com.warmguard.checkin.ui.HomeScreen
@@ -109,6 +110,7 @@ fun AppRoot() {
             if (i % 2 == 0) {
                 perms = PermState(
                     notificationAccess = OemCompat.hasNotificationAccess(ctx),
+                    listenerConnected = CheckInNotificationListener.connected,
                     notificationsEnabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
                     ignoringBattery = OemCompat.isIgnoringBatteryOptimizations(ctx),
                     exactAlarm = OemCompat.canScheduleExactAlarms(ctx),
@@ -153,6 +155,14 @@ fun AppRoot() {
             GuardService.start(ctx)
         } else {
             GuardService.stop(ctx)
+        }
+    }
+
+    // 给系统留出首次绑定时间，已授权但未连接时只请求一次，避免循环重绑。
+    LaunchedEffect(perms.notificationAccess, perms.listenerConnected, config.watchEnabled) {
+        if (config.watchEnabled && perms.notificationAccess && !perms.listenerConnected) {
+            delay(2000L)
+            if (OemCompat.hasNotificationAccess(ctx)) CheckInNotificationListener.reconnect(ctx)
         }
     }
 
@@ -264,6 +274,7 @@ fun AppRoot() {
                 )
                 else -> SettingsScreen(
                     config = config,
+                    perms = perms,
                     debugNotices = debugNotices,
                     appVersion = updateManager.currentVersionName(),
                     onUpdate = updateConfig,

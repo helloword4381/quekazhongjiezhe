@@ -45,6 +45,7 @@ data class PermState(
     val notificationsEnabled: Boolean,
     val ignoringBattery: Boolean,
     val exactAlarm: Boolean,
+    val listenerConnected: Boolean = false,
 )
 
 @Composable
@@ -70,6 +71,8 @@ fun HomeScreen(
 
     val hint = when {
         !config.watchEnabled -> "守护已暂停，打开开关后我会继续守着你～"
+        !perms.notificationAccess -> "请开启通知使用权，才能读取打卡通知"
+        !perms.listenerConnected -> "已授权，等待系统连接通知监听服务"
         morningDone && eveningDone -> "今天的两次打卡都完成啦，安心休息吧～"
         morningPanicNow -> "还没上班打卡，正在努力提醒你……"
         eveningPanicNow -> "还没下班打卡，正在努力提醒你……"
@@ -131,7 +134,12 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (config.watchEnabled) "守护中" else "已暂停",
+                        text = when {
+                            !config.watchEnabled -> "已暂停"
+                            !perms.notificationAccess -> "未授权"
+                            !perms.listenerConnected -> "待连接"
+                            else -> "守护中"
+                        },
                         color = WarmBrown,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
@@ -201,7 +209,7 @@ fun HomeScreen(
         WhiteCard(modifier = Modifier.fillMaxWidth()) {
             PermRow(
                 title = "通知使用权",
-                subtitle = "读取并清除云之家的打卡通知（必须）",
+                subtitle = "读取云之家和微信的打卡通知（必须）",
                 ok = perms.notificationAccess,
                 actionLabel = "去开启",
                 onAction = { OemCompat.openNotificationAccess(ctx) },

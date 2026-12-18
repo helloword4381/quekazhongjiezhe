@@ -23,12 +23,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.DebugNotice
 import com.warmguard.checkin.data.SoundMode
+import com.warmguard.checkin.util.OemCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,6 +54,7 @@ private enum class TimeField(
 @Composable
 fun SettingsScreen(
     config: Config,
+    perms: PermState,
     debugNotices: List<DebugNotice>,
     appVersion: String,
     onUpdate: (Config) -> Unit,
@@ -216,9 +219,22 @@ fun SettingsScreen(
         // ---------- 最近通知（调试） ----------
         SectionTitle("最近收到的通知")
         WhiteCard(modifier = Modifier.fillMaxWidth()) {
+            val ctx = LocalContext.current
+            val status = when {
+                !config.watchEnabled -> "守护已暂停，请先开启打卡守护"
+                !perms.notificationAccess -> "未授权通知使用权"
+                !perms.listenerConnected -> "已授权，监听未连接。若持续未连接，请重新开关通知使用权。"
+                else -> "监听已连接，以下仅显示最近 6 条新通知"
+            }
+            Text(status, color = WarmOrangeDeep, fontSize = 13.sp)
+            if (config.watchEnabled && (!perms.notificationAccess || !perms.listenerConnected)) {
+                TextButton(onClick = { OemCompat.openNotificationAccess(ctx) }) {
+                    Text("打开通知使用权设置")
+                }
+            }
             if (debugNotices.isEmpty()) {
                 Text(
-                    text = "还没有捕获到其他应用的通知。收到云之家消息后，这里会显示最近的通知原文，方便核对包名与文案格式。",
+                    text = "暂无新通知。连接后，可用一条普通微信通知测试。补扫的旧通知不显示在这里。",
                     color = WarmBrownSoft,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
@@ -231,6 +247,9 @@ fun SettingsScreen(
                             color = WarmBrownSoft,
                             fontSize = 11.sp,
                         )
+                        if (n.result.isNotBlank()) {
+                            Text(n.result, color = WarmOrangeDeep, fontSize = 12.sp)
+                        }
                         Text(
                             text = n.title.ifBlank { "(无标题)" },
                             color = WarmBrown,
