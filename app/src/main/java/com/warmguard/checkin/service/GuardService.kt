@@ -224,7 +224,10 @@ class GuardService : Service() {
                     }
                 }
             }
-            else -> evaluateAndSchedule()
+            else -> {
+                ListenerRecovery.ensure(this, retryFailed = intent?.action == ACTION_ALARM_CHECK)
+                evaluateAndSchedule()
+            }
         }
         return START_STICKY
     }
@@ -330,6 +333,10 @@ class GuardService : Service() {
                 title = "需要通知使用权"
                 text = "通知监听未开启，无法识别云之家打卡，请打开应用重新授权"
             }
+            !CheckInNotificationListener.connected -> {
+                title = "通知使用权已开启"
+                text = if (ListenerRecovery.failed) "监听暂未连接，请在应用设置中重试" else "正在连接通知监听服务"
+            }
             st.morningDone && st.eveningDone -> {
                 title = "今日打卡已完成"
                 text = "上班 ${st.morningTime} · 下班 ${st.eveningTime}"
@@ -404,6 +411,8 @@ class GuardService : Service() {
     }
 
     private fun shutdown() {
+        ListenerRecovery.cancel()
+        Notifier.cancelWarn(this)
         handler.removeCallbacks(endFollowUp)
         handler.removeCallbacks(endTest)
         currentReminder.value = null

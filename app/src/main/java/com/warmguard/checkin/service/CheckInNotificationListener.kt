@@ -1,8 +1,6 @@
 package com.warmguard.checkin.service
 
 import android.app.Notification
-import android.content.ComponentName
-import android.content.Context
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -29,6 +27,7 @@ import java.time.LocalDateTime
  * 4. 发送“已记录”确认通知，并让守护服务刷新常驻状态通知。
  */
 class CheckInNotificationListener : NotificationListenerService() {
+    private val instanceToken = Any()
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
@@ -167,7 +166,8 @@ class CheckInNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        connected = true
+        connectedToken = instanceToken
+        ListenerRecovery.cancel()
         try {
             Notifier.cancelWarn(this)
             // 先安装后补授权 / 先打卡后开启守护：检查状态栏里仍存在的云之家打卡通知并补记录
@@ -182,8 +182,8 @@ class CheckInNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        connected = false
         retryHandler.removeCallbacks(retryBackfill)
+        // NotificationListenerService.onDestroy 会调用 onListenerDisconnected。
         super.onDestroy()
     }
 
@@ -211,17 +211,18 @@ class CheckInNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
-        connected = false
         retryHandler.removeCallbacks(retryBackfill)
+        // 新实例已经连上时，迟到的旧实例销毁回调不能清除新连接。
+        if (connectedToken != null && connectedToken !== instanceToken) return
+        connectedToken = null
         try {
             if (ConfigStore.get(this).load().watchEnabled) {
-                // 监听被系统解绑 / 权限被收回：提示用户重新授权，并恢复监听绑定
-                Notifier.warn(
-                    this,
-                    "通知使用权已断开",
-                    "打卡守护无法读取云之家打卡通知，点击打开应用重新开启通知使用权"
-                )
-                if (OemCompat.hasNotificationAccess(this)) reconnect(this)
+                if (OemCompat.hasNotificationAccess(this)) {
+                    ListenerRecovery.ensure(this)
+                } else {
+                    ListenerRecovery.cancel()
+                    Notifier.warn(this, "通知使用权已关闭", "无法自动识别打卡，请点击打开应用重新授权")
+                }
                 GuardService.refresh(this)
             }
         } catch (e: Exception) {
@@ -283,16 +284,7 @@ class CheckInNotificationListener : NotificationListenerService() {
 
         // 监听服务和 Activity 在同一进程中，连接状态随进程重置。
         @Volatile
-        var connected = false
-            private set
-
-        fun reconnect(ctx: Context) {
-            if (connected) return
-            try {
-                requestRebind(ComponentName(ctx, CheckInNotificationListener::class.java))
-            } catch (e: Exception) {
-                Log.w(TAG, "requestRebind failed", e)
-            }
-        }
+        private var connectedToken: Any? = null
+        val connected get() = connectedToken != null
     }
 }

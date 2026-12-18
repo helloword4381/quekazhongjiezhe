@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.DebugNotice
 import com.warmguard.checkin.data.SoundMode
+import com.warmguard.checkin.service.ListenerRecovery
 import com.warmguard.checkin.util.OemCompat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -241,11 +242,17 @@ fun SettingsScreen(
                 !config.watchEnabled -> "守护已暂停，请先开启打卡守护"
                 config.watchPackages.isEmpty() -> "未选择监控应用，无法自动识别打卡"
                 !perms.notificationAccess -> "未授权通知使用权"
-                !perms.listenerConnected -> "已授权，监听未连接。若持续未连接，请重新开关通知使用权。"
+                perms.listenerFailed -> "已授权，自动重连未成功。可重试连接，并检查系统是否允许自启动和后台运行。"
+                !perms.listenerConnected -> "已授权，正在自动连接通知监听服务…"
                 else -> "监听已连接，仅保留监控应用最近 6 条新通知的摘要"
             }
             Text(status, color = WarmOrangeDeep, fontSize = 13.sp)
             if (config.watchEnabled && (!perms.notificationAccess || !perms.listenerConnected)) {
+                if (perms.notificationAccess && perms.listenerFailed) {
+                    TextButton(onClick = { ListenerRecovery.ensure(ctx, retryFailed = true) }) {
+                        Text("重试连接")
+                    }
+                }
                 TextButton(onClick = { OemCompat.openNotificationAccess(ctx) }) {
                     Text("打开通知使用权设置")
                 }

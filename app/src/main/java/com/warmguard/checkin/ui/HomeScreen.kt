@@ -47,6 +47,7 @@ data class PermState(
     val ignoringBattery: Boolean,
     val exactAlarm: Boolean,
     val listenerConnected: Boolean = false,
+    val listenerFailed: Boolean = false,
     val fullScreen: Boolean = true,
 )
 
@@ -83,6 +84,7 @@ fun HomeScreen(
         remaining > 0L -> "提醒已暂停，${(remaining + 999) / 1000} 秒后重新检查打卡状态"
         st.followUpSlot != null -> "尚未检测到${st.followUpSlot.label}打卡，后续每 5 分钟提醒一次，不响铃"
         !perms.notificationAccess -> "请开启通知使用权，才能读取打卡通知"
+        perms.listenerFailed -> "已授权，监听暂未连接，请到应用设置重试连接"
         !perms.listenerConnected -> "已授权，等待系统连接通知监听服务"
         morningDone && eveningDone -> "今天的两次打卡都完成啦，安心休息吧～"
         morningPanicNow -> "还没上班打卡，正在努力提醒你……"
@@ -148,6 +150,7 @@ fun HomeScreen(
                         text = when {
                             !config.watchEnabled -> "已暂停"
                             !perms.notificationAccess -> "未授权"
+                            perms.listenerFailed -> "未连接"
                             !perms.listenerConnected -> "待连接"
                             else -> "守护中"
                         },
