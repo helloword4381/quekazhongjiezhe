@@ -206,7 +206,7 @@ fun SettingsScreen(
                 onClick = { editField = "keywords" },
             )
             Text(
-                text = "默认监控云之家（com.kdweibo.client / com.kingdee.eas.ttalk）。只要通知里出现关键词（如“打卡成功”）就会记录；如果通知文本含“云之家”，即使包名不在列表里也会识别。",
+                text = "默认监控云之家（com.kdweibo.client / com.kingdee.eas.ttalk）和微信（com.tencent.mm）。只要通知里出现关键词（如“打卡成功”）就会记录；如果通知文本含“云之家”，即使包名不在列表里也会识别。微信通知识别后不会清除原消息。",
                 color = WarmBrownSoft,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

@@ -11,8 +11,21 @@ class ConfigStore(context: Context) {
         val d = Config()
         val pkgs = prefs.getString(K_PKGS, null)
         val kws = prefs.getString(K_KWS, null)
+        var packages = pkgs?.split(SEP)?.filter { it.isNotBlank() }?.toSet() ?: d.watchPackages
+        // 旧版本升级：把微信（com.tencent.mm）加入已有监控包名列表（用户主动留空=不限的保持不变）
+        if (pkgs != null && !prefs.getBoolean(K_WECHAT_MIGRATED, false)) {
+            if (packages.isNotEmpty() && WECHAT_PKG !in packages) {
+                packages = packages + WECHAT_PKG
+                prefs.edit()
+                    .putString(K_PKGS, packages.joinToString(SEP))
+                    .putBoolean(K_WECHAT_MIGRATED, true)
+                    .apply()
+            } else {
+                prefs.edit().putBoolean(K_WECHAT_MIGRATED, true).apply()
+            }
+        }
         return Config(
-            watchPackages = pkgs?.split(SEP)?.filter { it.isNotBlank() }?.toSet() ?: d.watchPackages,
+            watchPackages = packages,
             keywords = kws?.split(SEP)?.filter { it.isNotBlank() }?.toSet() ?: d.keywords,
             morningStart = prefs.getInt(K_M_START, d.morningStart),
             morningEnd = prefs.getInt(K_M_END, d.morningEnd),
@@ -57,11 +70,13 @@ class ConfigStore(context: Context) {
             .putBoolean(K_CONFIRM, c.confirmNotification)
             .putBoolean(K_AUTOSTART, c.autoStart)
             .putBoolean(K_ENABLED, c.watchEnabled)
+            .putBoolean(K_WECHAT_MIGRATED, true)
             .apply()
     }
 
     companion object {
         private const val SEP = "\u0001"
+        private const val WECHAT_PKG = "com.tencent.mm"
         private const val K_PKGS = "watchPackages"
         private const val K_KWS = "keywords"
         private const val K_M_START = "morningStart"
@@ -82,6 +97,7 @@ class ConfigStore(context: Context) {
         private const val K_CONFIRM = "confirmNotification"
         private const val K_AUTOSTART = "autoStart"
         private const val K_ENABLED = "watchEnabled"
+        private const val K_WECHAT_MIGRATED = "wechatPkgMigrated_v1"
 
         fun get(context: Context) = ConfigStore(context)
     }

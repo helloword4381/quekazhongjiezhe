@@ -18,12 +18,13 @@
 
 事件驱动逻辑（无后台轮询）：
 
-1. **收到打卡通知**（云之家包名 `com.kdweibo.client` / `com.kingdee.eas.ttalk`，或任意通知文本里同时含"云之家"和关键词"打卡成功/签到成功"）：
+1. **收到打卡通知**（默认监控云之家 `com.kdweibo.client` / `com.kingdee.eas.ttalk`、微信 `com.tencent.mm`；或任意通知文本里同时含"云之家"和关键词"打卡成功/签到成功"）：
    - 用正则解析 `打卡时间：HH:mm:ss` 与 `打卡地点：…`（解析不到时间就用系统当前时间）
    - 按打卡时刻归类：落在 `[上班开始, 上班提醒截止)` → 上班；落在 `[下班开始, 下班提醒截止)` → 下班；其余 → 其他（只记录不参与提醒）
    - 同一业务日 + 同一秒 + 同一时段去重，避免重复记录
    - 写入记录并持久化当日状态，清除"稍后提醒"倒计时
    - **立即事件通知前台服务**：停止正在进行的响铃、释放音频焦点 / 震动 / WakeLock、清除提醒通知、刷新状态栏，并重排下一次定时任务
+   - 兼容微信等 MessagingStyle 通知（会解析 `EXTRA_MESSAGES` 消息列表）；微信/QQ 通知识别后**不会清除原消息**，只清云之家等打卡应用的原通知
    - **清除云之家原通知**（`cancelNotification`）
    - 发一条"已记录 · 今日上班已打卡 08:05"确认通知
 2. **状态栏常驻通知**（低优先级、静默，由前台服务维持）：
@@ -92,10 +93,10 @@ CloudCheckinGuard/
 - **Gradle 8.9**：由 gradle wrapper 自动下载，缓存目录 `E:\AI_Data\gradle`（沿用系统已有的 `GRADLE_USER_HOME`）
 - 项目内 `local.properties` 已指向 `E:/AndroidDev/sdk`
 
-**已产出正式签名 APK**：`dist/缺卡终结者-v1.3.1.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名"缺卡终结者"，targetSdk 35，versionCode 6 / versionName 1.3.1）。签名信息：
+**已产出正式签名 APK**：`dist/缺卡终结者-v1.3.2.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名"缺卡终结者"，targetSdk 35，versionCode 7 / versionName 1.3.2）。签名信息：
 - Keystore：`keystore/queKaRelease.jks`（alias `quekaz`，RSA 2048，有效期至 2056 年），密码配置在根目录 `keystore.properties`（两者已在 `.gitignore` 中排除，不进入 GitHub；GitHub Actions 通过仓库 Secrets 注入签名）
 - 证书：`CN=QueKaZhongJieZhe, OU=Personal, O=Personal, L=Huaihua, ST=Hunan, C=CN`，APK 使用 v2 签名方案
-- **注意**：正式签名与之前的 debug 签名不同，若手机已装旧 debug 版，需先卸载（会清空应用内记录）再安装正式版；之后 1.1.0 及以后均为同一正式签名，可直接覆盖安装：`adb install -r "dist/缺卡终结者-v1.3.1.apk"`
+- **注意**：正式签名与之前的 debug 签名不同，若手机已装旧 debug 版，需先卸载（会清空应用内记录）再安装正式版；之后 1.1.0 及以后均为同一正式签名，可直接覆盖安装：`adb install -r "dist/缺卡终结者-v1.3.2.apk"`
 - 请妥善保存 `keystore/queKaRelease.jks` 与 `keystore.properties`，以后升级必须用同一签名
 
 重新编译（Git Bash，旧终端需重开以继承新的环境变量）：
@@ -172,7 +173,7 @@ adb shell cmd notification post -S bigtext -t "云之家消息提示" tag "签�
 - **打卡时间窗口**：上班开始 / 截止 / 未打卡提醒 / 提醒截止；下班开始 / 截止 / 未打卡提醒 / 提醒截止（点击弹 24 小时时间选择器，"次日"时间会自动保留）
 - **提醒方式**：每轮响铃时长 3–60 秒；两轮静默 0–60 秒；声音（闹钟 / 铃声 / 蜂鸣 / 仅震动）；音量 10–100%；是否震动
 - **监控与保活**：守护总开关；清除云之家原通知；记录后发确认通知；开机自启动（平时不做后台轮询，到点由系统闹钟唤醒）
-- **识别规则**：监控的应用包名（可多个，留空 = 不限包名）；匹配关键词（可多个）
+- **识别规则**：监控的应用包名（可多个，默认含云之家、微信，留空 = 不限包名；1.3.2 起旧配置会自动补入微信 `com.tencent.mm`）；匹配关键词（可多个，如“打卡成功”）
 - **数据**：清空全部打卡记录
 
 ---

@@ -45,7 +45,17 @@ class CheckInNotificationListener : NotificationListenerService() {
         val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
         val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.joinToString("\n").orEmpty()
-        val all = listOf(title, text, big, lines)
+        // 兼容微信等 MessagingStyle 通知：正文可能在 EXTRA_MESSAGES 的消息列表里
+        val messages = try {
+            @Suppress("DEPRECATION")
+            val arr = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            Notification.MessagingStyle.Message.getMessagesFromBundleArray(arr)
+                .mapNotNull { it.text?.toString() }
+                .joinToString("\n")
+        } catch (_: Exception) {
+            ""
+        }
+        val all = listOf(title, text, big, lines, messages)
             .filter { it.isNotBlank() }
             .joinToString("\n")
         if (all.isBlank()) return
@@ -209,6 +219,9 @@ class CheckInNotificationListener : NotificationListenerService() {
 
     private fun cancelOrigin(sbn: StatusBarNotification, cfg: Config) {
         if (!cfg.cancelOriginal) return
+        // 微信/QQ 等聊天消息不清理，避免误删真实聊天；只清理打卡应用的原通知
+        val pkg = sbn.packageName
+        if (pkg == "com.tencent.mm" || pkg == "com.tencent.mobileqq") return
         try {
             cancelNotification(sbn.key)
         } catch (e: Exception) {

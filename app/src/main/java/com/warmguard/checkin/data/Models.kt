@@ -20,7 +20,7 @@ object SoundMode {
  */
 data class Config(
     // 监控范围
-    val watchPackages: Set<String> = setOf("com.kdweibo.client", "com.kingdee.eas.ttalk"),
+    val watchPackages: Set<String> = setOf("com.kdweibo.client", "com.kingdee.eas.ttalk", "com.tencent.mm"),
     val keywords: Set<String> = setOf("打卡成功", "签到成功"),
 
     // 上午（上班）
