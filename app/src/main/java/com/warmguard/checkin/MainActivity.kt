@@ -37,12 +37,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.warmguard.checkin.data.CheckInRecord
 import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.DayState
 import com.warmguard.checkin.data.DebugNotice
 import com.warmguard.checkin.data.NoticeDebugStore
 import com.warmguard.checkin.data.RecordStore
+import com.warmguard.checkin.data.Slot
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.service.GuardService
 import com.warmguard.checkin.ui.GuardTheme
@@ -58,6 +60,7 @@ import com.warmguard.checkin.ui.WarmOrangeSoft
 import com.warmguard.checkin.update.UpdateManager
 import com.warmguard.checkin.util.Notifier
 import com.warmguard.checkin.util.OemCompat
+import com.warmguard.checkin.util.TimeUtil
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 
@@ -213,6 +216,50 @@ fun AppRoot() {
                     onClear = {
                         RecordStore(ctx).clear()
                         records = emptyList()
+                    },
+                    onAddRecord = { slot, minutes, location ->
+                        val nowLdt = LocalDateTime.now()
+                        val cfgNow = store.load()
+                        val h = minutes / 60
+                        val m = minutes % 60
+                        val timeText = "%02d:%02d".format(h, m)
+                        val bDate = TimeUtil.businessDate(nowLdt, cfgNow.morningStart).toString()
+                        RecordStore(ctx).add(
+                            CheckInRecord(
+                                id = System.currentTimeMillis(),
+                                businessDate = bDate,
+                                slot = slot,
+                                timeText = timeText,
+                                secondText = "$timeText:00",
+                                location = location,
+                                receivedAt = System.currentTimeMillis(),
+                                packageName = "manual",
+                                keyword = "手动录入",
+                                rawText = "手动新增打卡记录",
+                            )
+                        )
+                        val stateStore = StateStore(ctx)
+                        var st = stateStore.load()
+                        if (st.date != bDate) st = DayState(date = bDate)
+                        st = when (slot) {
+                            Slot.MORNING -> st.copy(
+                                morningDone = true,
+                                morningTime = timeText,
+                                morningSilenced = false,
+                                snoozeUntil = 0L,
+                            )
+                            Slot.EVENING -> st.copy(
+                                eveningDone = true,
+                                eveningTime = timeText,
+                                eveningSilenced = false,
+                                snoozeUntil = 0L,
+                            )
+                            Slot.OTHER -> st
+                        }
+                        stateStore.save(st)
+                        dayState = st
+                        records = RecordStore(ctx).all()
+                        if (config.watchEnabled) GuardService.refresh(ctx) else GuardService.stop(ctx)
                     },
                 )
                 else -> SettingsScreen(

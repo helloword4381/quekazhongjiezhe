@@ -44,7 +44,8 @@
    - 收到对应时段打卡通知后自动停止响铃、释放全部资源并清除提醒通知；到截止时间闹钟也会自动停止
 5. **业务日**：凌晨 0 点到 02:30 之间算前一天，这样 23:30 之后的提醒和 00:xx 的下班补卡都能正确归属。
 6. **重启恢复**：`BootReceiver` 在开机 / 应用更新后重新注册全部闹钟并拉起前台服务；若此时正处于未打卡提醒窗口内会立即补响。
-7. **先打卡后授权/安装的回填**：`onListenerConnected` 会扫描通知栏中仍然存在的通知（`activeNotifications`），若发现云之家打卡成功通知会立即补记录、清除原通知、停止正在进行的响铃并刷新状态栏。前提是该打卡通知还留在通知栏；如果已被手动划掉，系统不提供历史通知读取能力，无法补录。
+7. **先打卡后授权/安装的回填**：`onListenerConnected` 会扫描通知栏中仍然存在的通知（`activeNotifications`，并在 1.5 秒后补扫一次），若发现云之家打卡成功通知会立即补记录、清除原通知、停止正在进行的响铃并刷新状态栏。前提是该打卡通知还留在通知栏；如果已被手动划掉、被原应用撤回，或在部分新系统/ROM 上绑定前通知不返回，则无法补录（系统不提供历史通知读取能力）。
+8. **手动补录**：记录页右上角“＋ 手动新增”可选择上班/下班时段、打卡时间与地点并保存为记录（来源标记“手动新增”）；保存后同步更新当日状态、清除“稍后提醒”，并通知服务刷新状态栏、停止对应时段的未打卡警报、重排下一次定时任务。
 
 ---
 
@@ -75,7 +76,7 @@ CloudCheckinGuard/
          ├─ ui/
          │  ├─ Theme.kt / Components.kt      暖心配色与通用控件
          │  ├─ HomeScreen.kt                 首页：今日状态、倒计时、权限引导
-         │  ├─ RecordsScreen.kt              打卡记录时间线
+         │  ├─ RecordsScreen.kt              打卡记录时间线 + 手动新增打卡记录（选时段/时间/地点）
          │  └─ SettingsScreen.kt             全部自定义项
          └─ util/
             ├─ TimeUtil.kt / Notifier.kt / OemCompat.kt
@@ -91,10 +92,10 @@ CloudCheckinGuard/
 - **Gradle 8.9**：由 gradle wrapper 自动下载，缓存目录 `E:\AI_Data\gradle`（沿用系统已有的 `GRADLE_USER_HOME`）
 - 项目内 `local.properties` 已指向 `E:/AndroidDev/sdk`
 
-**已产出正式签名 APK**：`dist/缺卡终结者-v1.3.0.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名"缺卡终结者"，targetSdk 35，versionCode 5 / versionName 1.3.0）。签名信息：
+**已产出正式签名 APK**：`dist/缺卡终结者-v1.3.1.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名"缺卡终结者"，targetSdk 35，versionCode 6 / versionName 1.3.1）。签名信息：
 - Keystore：`keystore/queKaRelease.jks`（alias `quekaz`，RSA 2048，有效期至 2056 年），密码配置在根目录 `keystore.properties`（两者已在 `.gitignore` 中排除，不进入 GitHub；GitHub Actions 通过仓库 Secrets 注入签名）
 - 证书：`CN=QueKaZhongJieZhe, OU=Personal, O=Personal, L=Huaihua, ST=Hunan, C=CN`，APK 使用 v2 签名方案
-- **注意**：正式签名与之前的 debug 签名不同，若手机已装旧 debug 版，需先卸载（会清空应用内记录）再安装正式版；之后 1.1.0 及以后均为同一正式签名，可直接覆盖安装：`adb install -r "dist/缺卡终结者-v1.3.0.apk"`
+- **注意**：正式签名与之前的 debug 签名不同，若手机已装旧 debug 版，需先卸载（会清空应用内记录）再安装正式版；之后 1.1.0 及以后均为同一正式签名，可直接覆盖安装：`adb install -r "dist/缺卡终结者-v1.3.1.apk"`
 - 请妥善保存 `keystore/queKaRelease.jks` 与 `keystore.properties`，以后升级必须用同一签名
 
 重新编译（Git Bash，旧终端需重开以继承新的环境变量）：

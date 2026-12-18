@@ -140,6 +140,15 @@ class CheckInNotificationListener : NotificationListenerService() {
         }
     }
 
+    private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val retryBackfill = Runnable {
+        try {
+            backfillActive()
+            GuardService.refresh(this)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         try {
@@ -147,9 +156,17 @@ class CheckInNotificationListener : NotificationListenerService() {
             // 先安装后补授权 / 先打卡后开启守护：检查状态栏里仍存在的云之家打卡通知并补记录
             backfillActive()
             GuardService.refresh(this)
+            // 个别系统绑定初期 activeNotifications 尚未就绪，稍后再补扫一次（去重保证不会重复记录）
+            retryHandler.removeCallbacks(retryBackfill)
+            retryHandler.postDelayed(retryBackfill, 1500L)
         } catch (e: Exception) {
             Log.w(TAG, "onListenerConnected error: ${e.message}")
         }
+    }
+
+    override fun onDestroy() {
+        retryHandler.removeCallbacks(retryBackfill)
+        super.onDestroy()
     }
 
     /** 扫描通知栏中仍然存在的通知，识别其中尚未记录的打卡通知（如先打卡、后授权/安装） */
