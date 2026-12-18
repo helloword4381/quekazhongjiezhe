@@ -23,6 +23,7 @@ class StateStore(context: Context) {
                 eveningTime = o.optString("eveningTime").ifBlank { null },
                 eveningSilenced = o.optBoolean("eveningSilenced"),
                 snoozeUntil = o.optLong("snoozeUntil"),
+                mutedSlot = Slot.entries.find { it.name == o.optString("mutedSlot") },
             )
         } catch (e: Exception) {
             DayState()
@@ -39,6 +40,7 @@ class StateStore(context: Context) {
         o.put("eveningTime", s.eveningTime ?: "")
         o.put("eveningSilenced", s.eveningSilenced)
         o.put("snoozeUntil", s.snoozeUntil)
+        o.put("mutedSlot", s.mutedSlot?.name)
         prefs.edit().putString(KEY, o.toString()).apply()
     }
 

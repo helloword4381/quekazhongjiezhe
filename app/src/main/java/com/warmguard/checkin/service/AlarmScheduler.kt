@@ -10,6 +10,7 @@ import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.DayState
 import com.warmguard.checkin.data.StateStore
+import com.warmguard.checkin.util.Notifier
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -86,7 +87,10 @@ object AlarmScheduler {
         val pi = pending(ctx, req, type, create = true) ?: return
         try {
             val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
-            if (exact) {
+            if (exact && type == TYPE_SNOOZE) {
+                // 用户明确要求 5 分钟后再响，使用可见闹钟，避免待机下普通闹钟的频率限制。
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, Notifier.openAppIntent(ctx)), pi)
+            } else if (exact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
             } else {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)

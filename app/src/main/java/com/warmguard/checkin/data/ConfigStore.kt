@@ -38,8 +38,7 @@ class ConfigStore(context: Context) {
             checkIntervalSec = prefs.getInt(K_INTERVAL, d.checkIntervalSec),
             ringDurationSec = prefs.getInt(K_RING_DUR, d.ringDurationSec),
             ringRestSec = prefs.getInt(K_RING_REST, d.ringRestSec),
-            soundMode = prefs.getString(K_SOUND, d.soundMode) ?: d.soundMode,
-            vibrate = prefs.getBoolean(K_VIBRATE, d.vibrate),
+            soundMode = prefs.getString(K_SOUND, d.soundMode)?.takeUnless { it == "SILENT" } ?: d.soundMode,
             volumePercent = prefs.getInt(K_VOLUME, d.volumePercent),
             cancelOriginal = prefs.getBoolean(K_CANCEL_ORIG, d.cancelOriginal),
             confirmNotification = prefs.getBoolean(K_CONFIRM, d.confirmNotification),
@@ -64,7 +63,6 @@ class ConfigStore(context: Context) {
             .putInt(K_RING_DUR, c.ringDurationSec)
             .putInt(K_RING_REST, c.ringRestSec)
             .putString(K_SOUND, c.soundMode)
-            .putBoolean(K_VIBRATE, c.vibrate)
             .putInt(K_VOLUME, c.volumePercent)
             .putBoolean(K_CANCEL_ORIG, c.cancelOriginal)
             .putBoolean(K_CONFIRM, c.confirmNotification)
@@ -91,7 +89,6 @@ class ConfigStore(context: Context) {
         private const val K_RING_DUR = "ringDurationSec"
         private const val K_RING_REST = "ringRestSec"
         private const val K_SOUND = "soundMode"
-        private const val K_VIBRATE = "vibrate"
         private const val K_VOLUME = "volumePercent"
         private const val K_CANCEL_ORIG = "cancelOriginal"
         private const val K_CONFIRM = "confirmNotification"

@@ -11,7 +11,6 @@ object SoundMode {
     const val ALARM = "ALARM"
     const val RINGTONE = "RINGTONE"
     const val BEEP = "BEEP"
-    const val SILENT = "SILENT"
 }
 
 /**
@@ -40,7 +39,6 @@ data class Config(
     val ringDurationSec: Int = 15,        // 每轮响铃时长
     val ringRestSec: Int = 5,             // 每轮静默间隔
     val soundMode: String = SoundMode.ALARM,
-    val vibrate: Boolean = true,
     val volumePercent: Int = 100,
 
     // 其他
@@ -54,11 +52,12 @@ data class DayState(
     val date: String = "",                    // 业务日期 yyyy-MM-dd
     val morningDone: Boolean = false,
     val morningTime: String? = null,
-    val morningSilenced: Boolean = false,     // 用户手动“我已打卡”停止提醒
+    val morningSilenced: Boolean = false,     // 用户选择“我马上去打”，只停止对应时段的提醒
     val eveningDone: Boolean = false,
     val eveningTime: String? = null,
     val eveningSilenced: Boolean = false,
     val snoozeUntil: Long = 0L,               // 手动“稍后提醒”截止时间戳
+    val mutedSlot: Slot? = null,              // 三连按只静音当前提醒，保留弹窗
 )
 
 data class CheckInRecord(

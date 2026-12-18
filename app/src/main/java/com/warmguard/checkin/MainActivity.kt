@@ -1,6 +1,7 @@
 package com.warmguard.checkin
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import com.warmguard.checkin.data.CheckInRecord
 import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.ConfigStore
@@ -48,6 +51,7 @@ import com.warmguard.checkin.data.Slot
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.service.CheckInNotificationListener
 import com.warmguard.checkin.service.GuardService
+import com.warmguard.checkin.service.Reminder
 import com.warmguard.checkin.ui.GuardTheme
 import com.warmguard.checkin.ui.HomeScreen
 import com.warmguard.checkin.ui.PermState
@@ -63,9 +67,27 @@ import com.warmguard.checkin.util.Notifier
 import com.warmguard.checkin.util.OemCompat
 import com.warmguard.checkin.util.TimeUtil
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
 class MainActivity : ComponentActivity() {
+    private var presented: Reminder? = null
+
+    override fun onPostResume() {
+        super.onPostResume()
+        presentReminder()
+    }
+
+    private fun presentReminder() {
+        val active = GuardService.reminder.value?.reminder
+        if (active == null) {
+            presented = null
+        } else if (active != presented && lifecycle.currentState == Lifecycle.State.RESUMED) {
+            presented = active
+            startActivity(Intent(this, ReminderActivity::class.java))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -79,6 +101,9 @@ class MainActivity : ComponentActivity() {
             ),
         )
         Notifier.ensureChannels(this)
+        lifecycleScope.launch {
+            GuardService.reminder.collect { presentReminder() }
+        }
         setContent {
             GuardTheme {
                 AppRoot()
@@ -114,6 +139,7 @@ fun AppRoot() {
                     notificationsEnabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
                     ignoringBattery = OemCompat.isIgnoringBatteryOptimizations(ctx),
                     exactAlarm = OemCompat.canScheduleExactAlarms(ctx),
+                    fullScreen = OemCompat.canShowFullScreen(ctx),
                 )
             }
             i++

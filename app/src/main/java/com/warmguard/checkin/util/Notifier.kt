@@ -9,8 +9,11 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.warmguard.checkin.MainActivity
+import com.warmguard.checkin.ReminderActivity
 import com.warmguard.checkin.R
 import com.warmguard.checkin.service.GuardService
+import com.warmguard.checkin.service.Reminder
+import com.warmguard.checkin.service.ReminderChoice
 
 object Notifier {
 
@@ -121,20 +124,15 @@ object Notifier {
         }
     }
 
-    /** 未打卡轰炸期间的常驻高优先级通知（带“稍后提醒 / 我已打卡”） */
-    fun panic(ctx: Context, title: String, text: String, morning: Boolean): Notification {
+    /** 提醒声音和振动由 PanicController 跟随系统情景模式控制，通道自身保持无声。 */
+    fun panic(ctx: Context, reminder: Reminder): Notification {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val snoozePi = PendingIntent.getService(
-            ctx, 1,
-            Intent(ctx, GuardService::class.java).setAction(GuardService.ACTION_SNOOZE),
-            flags
+        val popup = PendingIntent.getActivity(ctx, ID_PANIC, Intent(ctx, ReminderActivity::class.java), flags)
+        fun action(choice: ReminderChoice) = PendingIntent.getForegroundService(
+            ctx, 20 + choice.ordinal, GuardService.responseIntent(ctx, reminder, choice), flags
         )
-        val silencePi = PendingIntent.getService(
-            ctx, 2,
-            Intent(ctx, GuardService::class.java)
-                .setAction(if (morning) GuardService.ACTION_SILENCE_MORNING else GuardService.ACTION_SILENCE_EVENING),
-            flags
-        )
+        val title = "${reminder.slot.label}打卡提醒"
+        val text = "还没检测到${reminder.slot.label}打卡，点此打开提醒"
         return NotificationCompat.Builder(ctx, CH_PANIC)
             .setSmallIcon(R.drawable.ic_stat_heart)
             .setContentTitle(title)
@@ -144,11 +142,11 @@ object Notifier {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
             .setColor(WARM_RED)
-            .setContentIntent(openAppIntent(ctx))
-            .addAction(R.drawable.ic_stat_heart, "稍后提醒", snoozePi)
-            .addAction(R.drawable.ic_stat_heart, "我已打卡", silencePi)
+            .setContentIntent(popup)
+            .setFullScreenIntent(popup, true)
+            .addAction(R.drawable.ic_stat_heart, ReminderChoice.STOP.label, action(ReminderChoice.STOP))
+            .addAction(R.drawable.ic_stat_heart, ReminderChoice.SNOOZE.label, action(ReminderChoice.SNOOZE))
             .build()
     }
 }

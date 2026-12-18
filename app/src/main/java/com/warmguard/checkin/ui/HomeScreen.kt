@@ -46,6 +46,7 @@ data class PermState(
     val ignoringBattery: Boolean,
     val exactAlarm: Boolean,
     val listenerConnected: Boolean = false,
+    val fullScreen: Boolean = true,
 )
 
 @Composable
@@ -64,13 +65,18 @@ fun HomeScreen(
     val adj = TimeUtil.businessMinutes(now.toLocalTime(), config.morningStart)
     val morningDone = st.morningDone
     val eveningDone = st.eveningDone
-    val morningPanicNow = !morningDone && !st.morningSilenced &&
+    val remaining = st.snoozeUntil - System.currentTimeMillis()
+    val enabled = config.watchEnabled && remaining <= 0L
+    val morningPanicNow = enabled && !morningDone && !st.morningSilenced &&
         adj >= config.morningPanic && adj < config.morningPanicUntil
-    val eveningPanicNow = !eveningDone && !st.eveningSilenced &&
+    val eveningPanicNow = enabled && !eveningDone && !st.eveningSilenced &&
         adj >= config.eveningPanic && adj < config.eveningPanicUntil
 
     val hint = when {
         !config.watchEnabled -> "守护已暂停，打开开关后我会继续守着你～"
+        remaining > 0L -> "提醒已暂停，${(remaining + 999) / 1000} 秒后重新检查打卡状态"
+        st.morningSilenced && adj < config.eveningStart -> "本次上班提醒已停止，收到打卡通知后仍会记录"
+        st.eveningSilenced && adj >= config.eveningPanic -> "本次下班提醒已停止，收到打卡通知后仍会记录"
         !perms.notificationAccess -> "请开启通知使用权，才能读取打卡通知"
         !perms.listenerConnected -> "已授权，等待系统连接通知监听服务"
         morningDone && eveningDone -> "今天的两次打卡都完成啦，安心休息吧～"
@@ -221,6 +227,15 @@ fun HomeScreen(
                 actionLabel = "去开启",
                 onAction = { onRequestNotifPermission() },
             )
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                PermRow(
+                    title = "全屏通知",
+                    subtitle = "允许锁屏时弹出打卡提醒，关闭时可点通知操作",
+                    ok = perms.fullScreen,
+                    actionLabel = "去开启",
+                    onAction = { OemCompat.openFullScreenSettings(ctx) },
+                )
+            }
             PermRow(
                 title = "电池优化",
                 subtitle = "加入白名单，避免后台被系统冻结",

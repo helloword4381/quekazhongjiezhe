@@ -128,7 +128,6 @@ fun SettingsScreen(
                     "闹钟" to SoundMode.ALARM,
                     "铃声" to SoundMode.RINGTONE,
                     "蜂鸣" to SoundMode.BEEP,
-                    "仅震动" to SoundMode.SILENT,
                 ).forEach { (label, mode) ->
                     FilterChip(
                         selected = config.soundMode == mode,
@@ -145,17 +144,17 @@ fun SettingsScreen(
             }
 
             SliderRow(
-                title = "提醒音量",
+                title = "初始提醒音量",
                 valueText = "${config.volumePercent}%",
                 value = config.volumePercent,
                 range = 10..100,
             ) { onUpdate(config.copy(volumePercent = it)) }
 
-            SwitchRow(
-                title = "同时震动",
-                subtitle = "提醒时循环强震动（每轮跟随响铃节奏），更容易注意到",
-                checked = config.vibrate,
-                onChange = { onUpdate(config.copy(vibrate = it)) },
+            Text(
+                text = "跟随系统情景模式。静音时只弹窗，振动时弹窗并振动，铃声模式下同时响铃。弹窗中可用音量键调节本次音量，2 秒内连按 3 次音量减可停止本次响铃和振动。",
+                color = WarmBrown,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
             )
         }
 

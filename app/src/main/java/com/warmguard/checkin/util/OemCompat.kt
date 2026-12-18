@@ -57,6 +57,16 @@ object OemCompat {
         openAppDetails(ctx)
     }
 
+    fun canShowFullScreen(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT < 34 || ctx.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    fun openFullScreenSettings(ctx: Context) {
+        if (Build.VERSION.SDK_INT >= 34 && safeStart(ctx, Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${ctx.packageName}")
+            ))) return
+        openAppDetails(ctx)
+    }
+
     fun openNotificationAccess(ctx: Context) {
         safeStart(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }

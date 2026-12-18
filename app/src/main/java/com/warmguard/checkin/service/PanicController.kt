@@ -18,14 +18,11 @@ import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.SoundMode
 import com.warmguard.checkin.data.StateStore
-import com.warmguard.checkin.util.TimeUtil
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.time.LocalDateTime
 
 /**
  * 未打卡提醒播放器：
@@ -46,10 +43,27 @@ class PanicController(private val ctx: Context) {
     @Volatile
     private var active = false
 
-    val isActive: Boolean get() = active
+    private var volume = 100
+    private var mode = AlertMode.QUIET
 
-    fun start(scope: CoroutineScope) {
-        if (active) return
+    @Synchronized
+    fun update(scope: CoroutineScope, session: AlertSession?) {
+        if (session == null || session.muted || session.mode == AlertMode.QUIET) {
+            stop()
+            return
+        }
+        if (active && mode == session.mode) {
+            if (volume != session.volume) {
+                volume = session.volume
+                val gain = volume / 100f
+                player?.setVolume(gain, gain)
+                if (tone != null) startBeep(volume)
+            }
+            return
+        }
+        stop()
+        volume = session.volume
+        mode = session.mode
         active = true
         acquireCpuLock()
         job = scope.launch {
@@ -57,18 +71,25 @@ class PanicController(private val ctx: Context) {
                 if (!shouldContinue()) break
                 val cfg = ConfigStore.get(ctx).load()
                 try {
-                    playRound(cfg)
+                    synchronized(this@PanicController) {
+                        if (!isActive || !active) return@launch
+                        playRound(cfg)
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "playRound error", e)
                 }
                 val dur = cfg.ringDurationSec.coerceIn(1, 300)
                 delay(dur * 1000L)
-                stopSound()
+                synchronized(this@PanicController) {
+                    if (!isActive) return@launch
+                    stopSound()
+                }
                 val rest = cfg.ringRestSec.coerceIn(0, 300)
                 if (rest > 0) delay(rest * 1000L)
             }
             // 自然结束（如截止时间已过）：自行清理并通知服务刷新状态栏
-            if (active) {
+            synchronized(this@PanicController) {
+                if (!isActive || !active) return@launch
                 active = false
                 releaseAll()
                 try {
@@ -79,6 +100,7 @@ class PanicController(private val ctx: Context) {
         }
     }
 
+    @Synchronized
     fun stop() {
         active = false
         job?.cancel()
@@ -90,18 +112,7 @@ class PanicController(private val ctx: Context) {
     private fun shouldContinue(): Boolean {
         return try {
             val cfg = ConfigStore.get(ctx).load()
-            if (!cfg.watchEnabled) return false
-            val now = LocalDateTime.now()
-            val st = StateStore(ctx).load()
-            val bDate = TimeUtil.businessDate(now, cfg.morningStart).toString()
-            if (st.date != bDate) return false
-            if (st.snoozeUntil > System.currentTimeMillis()) return false
-            val adj = TimeUtil.businessMinutes(now.toLocalTime(), cfg.morningStart)
-            val morningNeed = !st.morningDone && !st.morningSilenced &&
-                adj >= cfg.morningPanic && adj < cfg.morningPanicUntil
-            val eveningNeed = !st.eveningDone && !st.eveningSilenced &&
-                adj >= cfg.eveningPanic && adj < cfg.eveningPanicUntil
-            morningNeed || eveningNeed
+            Reminder.current(cfg, StateStore(ctx).load()) != null
         } catch (e: Exception) {
             Log.w(TAG, "shouldContinue error", e)
             false
@@ -118,25 +129,19 @@ class PanicController(private val ctx: Context) {
 
     private fun playRound(cfg: Config) {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        try {
-            val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val target = (maxAlarm * cfg.volumePercent.coerceIn(0, 100) / 100).coerceAtLeast(1)
-            am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-        } catch (_: Exception) {
-        }
-        requestFocus(am)
+        val current = AlertMode.from(am.ringerMode)
+        if (current == AlertMode.QUIET) return
         wakeScreenBriefly()
-
-        when (cfg.soundMode) {
-            SoundMode.SILENT -> {}
-            SoundMode.BEEP -> startBeep(cfg.volumePercent)
-            else -> {
+        startVibrate()
+        if (current == AlertMode.RING && mode == AlertMode.RING) {
+            requestFocus(am)
+            if (cfg.soundMode == SoundMode.BEEP) {
+                startBeep(volume)
+            } else {
                 val uri = pickUri(cfg.soundMode)
-                if (uri != null) startPlayer(uri, cfg.volumePercent) else startBeep(cfg.volumePercent)
+                if (uri != null) startPlayer(uri, volume) else startBeep(volume)
             }
         }
-
-        if (cfg.vibrate) startVibrate()
     }
 
     private fun pickUri(mode: String): Uri? {
@@ -193,7 +198,7 @@ class PanicController(private val ctx: Context) {
     private fun startBeep(volumePercent: Int) {
         stopTone()
         try {
-            val tg = ToneGenerator(AudioManager.STREAM_ALARM, volumePercent.coerceIn(5, 100))
+            val tg = ToneGenerator(AudioManager.STREAM_ALARM, volumePercent.coerceIn(0, 100))
             tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD)
             tone = tg
         } catch (_: Exception) {
@@ -290,6 +295,7 @@ class PanicController(private val ctx: Context) {
     // ---------- 音频焦点 ----------
 
     private fun requestFocus(am: AudioManager) {
+        if (focusRequest != null) return
         try {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)

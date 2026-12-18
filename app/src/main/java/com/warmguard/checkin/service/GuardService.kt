@@ -2,9 +2,12 @@ package com.warmguard.checkin.service
 
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -21,6 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -39,13 +44,25 @@ class GuardService : Service() {
         const val ACTION_START = "com.warmguard.checkin.ACTION_START"
         const val ACTION_REFRESH = "com.warmguard.checkin.ACTION_REFRESH"
         const val ACTION_STOP = "com.warmguard.checkin.ACTION_STOP"
-        const val ACTION_SILENCE_MORNING = "com.warmguard.checkin.ACTION_SILENCE_MORNING"
-        const val ACTION_SILENCE_EVENING = "com.warmguard.checkin.ACTION_SILENCE_EVENING"
-        const val ACTION_SNOOZE = "com.warmguard.checkin.ACTION_SNOOZE"
+        private const val ACTION_RESPOND = "com.warmguard.checkin.ACTION_RESPOND"
         const val ACTION_ALARM_CHECK = "com.warmguard.checkin.ACTION_ALARM_CHECK"
         const val EXTRA_ALARM_TYPE = "alarm_type"
 
-        private const val SNOOZE_MINUTES = 10
+        private const val ACTION_VOLUME = "com.warmguard.checkin.ACTION_VOLUME"
+        private val currentReminder = MutableStateFlow<AlertSession?>(null)
+        val reminder = currentReminder.asStateFlow()
+
+        fun volumeKey(ctx: Context, down: Boolean, time: Long, repeat: Boolean) {
+            ctx.startService(Intent(ctx, GuardService::class.java).setAction(ACTION_VOLUME)
+                .putExtra("down", down).putExtra("time", time).putExtra("repeat", repeat))
+        }
+
+        fun responseIntent(ctx: Context, reminder: Reminder, choice: ReminderChoice) =
+            Intent(ctx, GuardService::class.java)
+                .setAction(ACTION_RESPOND)
+                .putExtra("date", reminder.date)
+                .putExtra("slot", reminder.slot.name)
+                .putExtra("choice", choice.name)
 
         fun start(ctx: Context) {
             val i = Intent(ctx, GuardService::class.java).setAction(ACTION_START)
@@ -99,11 +116,26 @@ class GuardService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var panic: PanicController
+    private val modeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val session = currentReminder.value ?: return
+            setSession(session.copy(mode = systemMode()))
+        }
+    }
+
+    private fun systemMode() = AlertMode.from(getSystemService(AudioManager::class.java).ringerMode)
+
+    private fun setSession(session: AlertSession?) {
+        currentReminder.value = session
+        panic.update(scope, session)
+    }
 
     override fun onCreate() {
         super.onCreate()
         Notifier.ensureChannels(this)
         panic = PanicController(this)
+        ContextCompat.registerReceiver(this, modeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
         val noti = Notifier.status(this, "打卡守护启动中…", "正在读取今日状态")
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(
@@ -122,19 +154,22 @@ class GuardService : Service() {
                 shutdown()
                 return START_NOT_STICKY
             }
-            ACTION_SILENCE_MORNING -> {
-                silence(true)
-                evaluateAndSchedule()
+            ACTION_RESPOND -> evaluateAndSchedule(intent)
+            ACTION_VOLUME -> currentReminder.value?.let { session ->
+                val next = session.volumeKey(
+                    intent.getBooleanExtra("down", false),
+                    intent.getLongExtra("time", 0L),
+                    intent.getBooleanExtra("repeat", false),
+                )
+                setSession(next)
+                if (next.muted && !session.muted) {
+                    val store = StateStore(this)
+                    val st = store.load()
+                    if (Reminder.current(ConfigStore.get(this).load(), st) == session.reminder) {
+                        store.save(st.copy(mutedSlot = session.reminder.slot))
+                    }
+                }
             }
-            ACTION_SILENCE_EVENING -> {
-                silence(false)
-                evaluateAndSchedule()
-            }
-            ACTION_SNOOZE -> {
-                snooze(SNOOZE_MINUTES)
-                evaluateAndSchedule()
-            }
-            ACTION_ALARM_CHECK -> handleAlarm(intent.getStringExtra(EXTRA_ALARM_TYPE))
             else -> evaluateAndSchedule()
         }
         return START_STICKY
@@ -143,6 +178,8 @@ class GuardService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        unregisterReceiver(modeReceiver)
+        currentReminder.value = null
         try {
             panic.stop()
         } catch (_: Exception) {
@@ -153,63 +190,52 @@ class GuardService : Service() {
 
     // ---------- 事件评估 ----------
 
-    private fun evaluateAndSchedule() {
+    private fun evaluateAndSchedule(response: Intent? = null) {
         val cfg = ConfigStore.get(this).load()
         val store = StateStore(this)
-        val st = ensureToday(store, cfg)
+        val original = ensureToday(store, cfg)
+        val now = System.currentTimeMillis()
+        var st = original
+        if (st.snoozeUntil in 1L..now) st = st.copy(snoozeUntil = 0L)
+        if (response != null) {
+            val active = Reminder.current(cfg, st, now)
+            val choice = ReminderChoice.entries.find { it.name == response.getStringExtra("choice") }
+            if (active != null && choice != null && active.date == response.getStringExtra("date") &&
+                active.slot.name == response.getStringExtra("slot")
+            ) {
+                st = active.respond(cfg, st, choice, now)
+            }
+        }
+        if (st.mutedSlot != null && st.mutedSlot != Reminder.current(cfg, st, now)?.slot) {
+            st = st.copy(mutedSlot = null)
+        }
+        if (st != original) store.save(st)
         evaluate(cfg, st)
         if (cfg.watchEnabled) {
-            AlarmScheduler.scheduleAll(this, cfg, StateStore(this).load())
+            AlarmScheduler.scheduleAll(this, cfg, st)
         } else {
             AlarmScheduler.cancelAll(this)
         }
     }
 
-    private fun handleAlarm(type: String?) {
-        val cfg = ConfigStore.get(this).load()
-        if (!cfg.watchEnabled) {
-            evaluateAndSchedule()
-            return
-        }
-        val store = StateStore(this)
-        var st = ensureToday(store, cfg)
-        val now = System.currentTimeMillis()
-        if (st.snoozeUntil > 0 && (type == AlarmScheduler.TYPE_SNOOZE || st.snoozeUntil <= now)) {
-            st = st.copy(snoozeUntil = 0L)
-            store.save(st)
-        }
-        evaluate(cfg, st)
-        AlarmScheduler.scheduleAll(this, cfg, StateStore(this).load())
-    }
-
     private fun evaluate(cfg: Config, st: DayState) {
         val now = LocalDateTime.now()
         val adj = TimeUtil.businessMinutes(now.toLocalTime(), cfg.morningStart)
-        val snoozed = st.snoozeUntil > System.currentTimeMillis()
+        val active = Reminder.current(cfg, st)
+        val previous = currentReminder.value
+        setSession(active?.let {
+            if (previous?.reminder == it) previous.copy(mode = systemMode())
+            else it.session(cfg, st, systemMode())
+        })
 
-        val morningNeed = !st.morningDone && !st.morningSilenced &&
-            adj >= cfg.morningPanic && adj < cfg.morningPanicUntil
-        val eveningNeed = !st.eveningDone && !st.eveningSilenced &&
-            adj >= cfg.eveningPanic && adj < cfg.eveningPanicUntil
-        val needPanic = cfg.watchEnabled && (morningNeed || eveningNeed) && !snoozed
-
-        if (needPanic) {
-            panic.start(scope)
-        } else {
-            panic.stop()
-        }
-
-        updateNotifications(cfg, st, adj, needPanic, morningNeed, eveningNeed, snoozed)
+        updateNotifications(cfg, st, adj, active)
     }
 
     private fun updateNotifications(
         cfg: Config,
         st: DayState,
         adj: Int,
-        needPanic: Boolean,
-        morningNeed: Boolean,
-        eveningNeed: Boolean,
-        snoozed: Boolean,
+        active: Reminder?,
     ) {
         val title: String
         val text: String
@@ -217,6 +243,14 @@ class GuardService : Service() {
             !cfg.watchEnabled -> {
                 title = "打卡守护已暂停"
                 text = "点击打开应用可重新开启"
+            }
+            active != null -> {
+                title = "还没检测到${active.slot.label}打卡"
+                text = "选择“我马上去打”或“5分钟后通知我”"
+            }
+            st.snoozeUntil > System.currentTimeMillis() -> {
+                title = "打卡提醒已暂停"
+                text = "若仍未打卡，将在 ${snoozeClock(st.snoozeUntil)} 再次提醒"
             }
             !OemCompat.hasNotificationAccess(this) -> {
                 title = "需要通知使用权"
@@ -226,18 +260,9 @@ class GuardService : Service() {
                 title = "今日打卡已完成"
                 text = "上班 ${st.morningTime} · 下班 ${st.eveningTime}"
             }
-            needPanic -> {
-                if (morningNeed) {
-                    title = "还没检测到上班打卡"
-                    text = "上班打卡时间 ${TimeUtil.fmt(cfg.morningStart)}-${TimeUtil.fmt(cfg.morningEnd)}，打卡后会自动停止提醒"
-                } else {
-                    title = "还没检测到下班打卡"
-                    text = "下班打卡时间 ${TimeUtil.fmt(cfg.eveningStart)}-${TimeUtil.fmt(cfg.eveningEnd)}，打卡后会自动停止提醒"
-                }
-            }
-            snoozed && (morningNeed || eveningNeed) -> {
-                title = if (morningNeed) "上班打卡稍后提醒中" else "下班打卡稍后提醒中"
-                text = "已暂停响铃，将在 ${snoozeClock(st.snoozeUntil)} 继续提醒"
+            st.eveningSilenced && adj >= cfg.eveningPanic -> {
+                title = "下班提醒已停止"
+                text = "收到下班打卡通知后仍会自动记录"
             }
             st.morningDone -> {
                 title = "今日上班已打卡 ${st.morningTime}"
@@ -268,15 +293,9 @@ class GuardService : Service() {
         updateServiceNotification(title, text)
 
         val nm = NotificationManagerCompat.from(this)
-        if (needPanic) {
-            val pTitle = "还没打卡呢"
-            val pText = if (morningNeed) {
-                "现在是 ${TimeUtil.fmt(adj)}，还没检测到上班打卡，快去打卡吧"
-            } else {
-                "现在是 ${TimeUtil.fmt(adj)}，还没检测到下班打卡，快去打卡吧"
-            }
+        if (active != null) {
             try {
-                nm.notify(Notifier.ID_PANIC, Notifier.panic(this, pTitle, pText, morningNeed))
+                nm.notify(Notifier.ID_PANIC, Notifier.panic(this, active))
             } catch (_: SecurityException) {
             }
         } else {
@@ -309,22 +328,6 @@ class GuardService : Service() {
         return st
     }
 
-    private fun silence(morning: Boolean) {
-        val cfg = ConfigStore.get(this).load()
-        val store = StateStore(this)
-        var st = ensureToday(store, cfg)
-        st = if (morning) st.copy(morningSilenced = true) else st.copy(eveningSilenced = true)
-        store.save(st)
-    }
-
-    private fun snooze(minutes: Int) {
-        val cfg = ConfigStore.get(this).load()
-        val store = StateStore(this)
-        var st = ensureToday(store, cfg)
-        st = st.copy(snoozeUntil = System.currentTimeMillis() + minutes * 60_000L)
-        store.save(st)
-    }
-
     private fun snoozeClock(until: Long): String {
         return try {
             val t = Instant.ofEpochMilli(until).atZone(ZoneId.systemDefault()).toLocalTime()
@@ -335,6 +338,7 @@ class GuardService : Service() {
     }
 
     private fun shutdown() {
+        currentReminder.value = null
         try {
             panic.stop()
         } catch (_: Exception) {
