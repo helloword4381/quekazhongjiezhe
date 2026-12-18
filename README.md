@@ -93,10 +93,10 @@ CloudCheckinGuard/
 - **Gradle 8.9**：由 gradle wrapper 自动下载，缓存目录 `E:\AI_Data\gradle`（沿用系统已有的 `GRADLE_USER_HOME`）
 - 项目内 `local.properties` 已指向 `E:/AndroidDev/sdk`
 
-本地正式签名 APK 为 `dist/缺卡终结者-v1.3.4.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名“缺卡终结者”，targetSdk 35，versionCode 9 / versionName 1.3.4）。
+本地正式签名 APK 为 `dist/缺卡终结者-v1.3.5.apk`（约 11 MB，包名 `com.warmguard.checkin`，应用名“缺卡终结者”，targetSdk 35，versionCode 10 / versionName 1.3.5）。
 - Keystore：`keystore/queKaRelease.jks`（alias `quekaz`，RSA 2048，有效期至 2056 年），密码配置在根目录 `keystore.properties`（两者已在 `.gitignore` 中排除，不进入 GitHub；GitHub Actions 通过仓库 Secrets 注入签名）
 - 证书：`CN=QueKaZhongJieZhe, OU=Personal, O=Personal, L=Huaihua, ST=Hunan, C=CN`，APK 使用 v2 签名方案
-- 正式版与旧 debug 版签名不同。已安装 1.1.0 及以后同签名正式版的用户可直接覆盖安装，命令为 `adb install -r "dist/缺卡终结者-v1.3.4.apk"`。卸载旧 debug 版会清空应用内记录。
+- 正式版与旧 debug 版签名不同。已安装 1.1.0 及以后同签名正式版的用户可直接覆盖安装，命令为 `adb install -r "dist/缺卡终结者-v1.3.5.apk"`。卸载旧 debug 版会清空应用内记录。
 - 请妥善保存 `keystore/queKaRelease.jks` 与 `keystore.properties`，以后升级必须用同一签名
 
 重新编译（Git Bash，旧终端需重开以继承新的环境变量）：
@@ -151,8 +151,11 @@ cd CloudCheckinGuard
 
 ## 五、如何测试（不用真的等到 8:11）
 
-**方法 1：改时间窗口**
-在设置里把"上班打卡开始 / 截止 / 未打卡提醒"都改到当前时间前后一两分钟，等状态机触发即可听到提醒；测完改回来。
+**方法 1　手动测试提醒**
+
+在“设置 → 手动测试提醒”点“立即测试”。即使已打卡、守护已暂停或不在提醒时段，也能测试当前系统情景模式、弹窗、通知按钮、响铃、振动和音量键。测试不写入打卡记录，不会让真实提醒静音。真实提醒到点时优先处理。
+
+测试持续 30 秒。点“我马上去打”立即结束，点“5分钟后通知我”会单独安排下一次测试。弹窗中 2 秒内连按 3 次音量减可停止本次声音和振动。要验证微信、云之家通知读取，请使用下面的通知测试。
 
 **方法 2：用 adb 伪造一条云之家通知**（`com.android.shell` 的包名不在列表里，但文本含"云之家"+关键词会被兜底规则命中）：
 
@@ -175,7 +178,7 @@ adb shell cmd notification post -S bigtext -t "云之家消息提示" tag "签�
 - **提醒方式**可设置每轮时长（3–60 秒）、间隔（0–60 秒）、声音（闹钟、铃声或蜂鸣）和初始播放音量（10–100%）。
 - **监控与保活**：守护总开关；清除云之家原通知；记录后发确认通知；开机自启动（平时不做后台轮询，到点由系统闹钟唤醒）
 - **识别规则**：监控的应用包名（可多个，默认含云之家、微信，留空 = 不限包名；1.3.2 起旧配置会自动补入微信 `com.tencent.mm`）；匹配关键词（可多个，如“打卡成功”）
-- **数据**：清空全部打卡记录
+- **清空记录**　记录页和设置页共用确认弹窗。确认后永久清空历史记录，同时重置本业务日的打卡、停止提醒、静音和暂停状态。已开启守护且处于提醒时段时，会立即重新提醒。监听服务重连时跳过清空前发布的旧通知。
 
 ---
 

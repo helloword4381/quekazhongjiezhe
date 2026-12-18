@@ -50,6 +50,10 @@ data class AlertSession(
 
 /** 操作只对发出提醒的业务日和时段生效。 */
 data class Reminder(val date: String, val slot: Slot) {
+    // 正式提醒只会产生上班、下班两种时段。测试独立于业务日和真实打卡状态。
+    val isTest get() = slot == Slot.OTHER
+    val title get() = if (isTest) "测试提醒" else "${slot.label}打卡提醒"
+
     fun session(cfg: Config, state: DayState, mode: AlertMode) =
         AlertSession(this, mode, cfg.volumePercent.coerceIn(0, 100),
             muted = state.date == date && state.mutedSlot == slot)
@@ -62,11 +66,15 @@ data class Reminder(val date: String, val slot: Slot) {
             } else {
                 state.copy(eveningSilenced = true, snoozeUntil = 0L, mutedSlot = null)
             }
-            ReminderChoice.SNOOZE -> state.copy(snoozeUntil = now + 5 * 60_000L, mutedSlot = null)
+            ReminderChoice.SNOOZE -> state.copy(snoozeUntil = now + SNOOZE_MS, mutedSlot = null)
         }
     }
 
     companion object {
+        const val SNOOZE_MS = 5 * 60_000L
+        const val TEST_MS = 30_000L
+        fun test() = Reminder("test-${System.currentTimeMillis()}", Slot.OTHER)
+
         fun current(cfg: Config, state: DayState, now: Long = System.currentTimeMillis()): Reminder? {
             if (!cfg.watchEnabled || state.snoozeUntil > now) return null
             val local = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDateTime()

@@ -35,12 +35,19 @@ object AlarmScheduler {
     const val TYPE_MORNING_END = "morning_end"
     const val TYPE_EVENING_END = "evening_end"
     const val TYPE_SNOOZE = "snooze"
+    const val TYPE_TEST = "test_reminder"
 
     private const val REQ_MORNING = 101
     private const val REQ_EVENING = 102
     private const val REQ_MORNING_END = 103
     private const val REQ_EVENING_END = 104
     private const val REQ_SNOOZE = 105
+    private const val REQ_TEST = 106
+
+    fun scheduleTest(ctx: Context) =
+        schedule(ctx, REQ_TEST, TYPE_TEST, System.currentTimeMillis() + Reminder.SNOOZE_MS)
+
+    fun cancelTest(ctx: Context) = cancel(ctx, REQ_TEST)
 
     /** 重新计算并写入全部下一次定时任务（重复调用会替换旧任务） */
     fun scheduleAll(
@@ -87,7 +94,7 @@ object AlarmScheduler {
         val pi = pending(ctx, req, type, create = true) ?: return
         try {
             val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
-            if (exact && type == TYPE_SNOOZE) {
+            if (exact && (type == TYPE_SNOOZE || type == TYPE_TEST)) {
                 // 用户明确要求 5 分钟后再响，使用可见闹钟，避免待机下普通闹钟的频率限制。
                 am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, Notifier.openAppIntent(ctx)), pi)
             } else if (exact) {

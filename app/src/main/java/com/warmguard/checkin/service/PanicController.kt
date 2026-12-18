@@ -45,6 +45,7 @@ class PanicController(private val ctx: Context) {
 
     private var volume = 100
     private var mode = AlertMode.QUIET
+    private var playing: Reminder? = null
 
     @Synchronized
     fun update(scope: CoroutineScope, session: AlertSession?) {
@@ -52,7 +53,7 @@ class PanicController(private val ctx: Context) {
             stop()
             return
         }
-        if (active && mode == session.mode) {
+        if (active && mode == session.mode && playing == session.reminder) {
             if (volume != session.volume) {
                 volume = session.volume
                 val gain = volume / 100f
@@ -62,13 +63,14 @@ class PanicController(private val ctx: Context) {
             return
         }
         stop()
+        playing = session.reminder
         volume = session.volume
         mode = session.mode
         active = true
         acquireCpuLock()
         job = scope.launch {
             while (isActive && active) {
-                if (!shouldContinue()) break
+                if (!session.reminder.isTest && !shouldContinue()) break
                 val cfg = ConfigStore.get(ctx).load()
                 try {
                     synchronized(this@PanicController) {
@@ -103,6 +105,7 @@ class PanicController(private val ctx: Context) {
     @Synchronized
     fun stop() {
         active = false
+        playing = null
         job?.cancel()
         job = null
         releaseAll()

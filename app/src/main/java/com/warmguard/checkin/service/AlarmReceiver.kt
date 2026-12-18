@@ -10,6 +10,10 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent?) {
         if (intent?.action != AlarmScheduler.ACTION_ALARM_CHECK) return
         val type = intent.getStringExtra(AlarmScheduler.EXTRA_TYPE) ?: return
+        if (type == AlarmScheduler.TYPE_TEST) {
+            GuardService.testReminder(ctx)
+            return
+        }
         val cfg = ConfigStore.get(ctx).load()
         if (!cfg.watchEnabled) {
             AlarmScheduler.cancelAll(ctx)

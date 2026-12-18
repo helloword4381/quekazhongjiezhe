@@ -103,6 +103,7 @@ class CheckInNotificationListener : NotificationListenerService() {
         val slot = classify(adj, cfg)
 
         val records = RecordStore(this)
+        if (records.wasCleared(sbn.postTime)) return
 
         // 去重：同一业务日、同一秒、同一时段只记录一次
         val duplicate = records.all().any {
@@ -200,6 +201,7 @@ class CheckInNotificationListener : NotificationListenerService() {
     private fun backfillActive() {
         val cfg = ConfigStore.get(this).load()
         if (!cfg.watchEnabled) return
+        RecordStore(this).repairLegacyClear(cfg)
         val active = try {
             activeNotifications
         } catch (e: Exception) {

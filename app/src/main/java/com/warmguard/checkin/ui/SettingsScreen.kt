@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -59,11 +58,11 @@ fun SettingsScreen(
     appVersion: String,
     onUpdate: (Config) -> Unit,
     onClearRecords: () -> Unit,
+    onTestReminder: () -> Unit,
     onCheckUpdate: () -> Unit,
 ) {
     var timeField by remember { mutableStateOf<TimeField?>(null) }
     var editField by remember { mutableStateOf<String?>(null) }
-    var confirmClear by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -84,6 +83,19 @@ fun SettingsScreen(
             color = WarmBrownSoft,
             fontSize = 13.sp,
         )
+
+        SectionTitle("提醒测试")
+        WhiteCard(modifier = Modifier.fillMaxWidth()) {
+            ClickRow(
+                title = "手动测试提醒",
+                value = "立即测试",
+                onClick = onTestReminder,
+            )
+            Text(
+                "随时试用弹窗、响铃、振动和音量键。测试会跟随系统情景模式，30 秒后自动结束，不改变打卡状态。选“5分钟后通知我”可再测试一次。",
+                color = WarmBrown, fontSize = 13.sp, lineHeight = 19.sp,
+            )
+        }
 
         // ---------- 时间 ----------
         SectionTitle("打卡时间窗口")
@@ -290,7 +302,7 @@ fun SettingsScreen(
             ClickRow(
                 title = "清空全部打卡记录",
                 value = "清空",
-                onClick = { confirmClear = true },
+                onClick = onClearRecords,
             )
         }
 
@@ -342,27 +354,6 @@ fun SettingsScreen(
         }
     }
 
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            containerColor = Color.White,
-            title = { Text("清空打卡记录？", color = WarmBrown, fontWeight = FontWeight.Bold) },
-            text = { Text("清空后历史记录无法恢复，今日的打卡状态不受影响。", color = WarmBrownSoft, fontSize = 14.sp) },
-            confirmButton = {
-                TextButton(onClick = {
-                    onClearRecords()
-                    confirmClear = false
-                }) {
-                    Text("清空", color = WarmRed, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) {
-                    Text("取消", color = WarmBrownSoft)
-                }
-            },
-        )
-    }
 }
 
 private fun formatClock(at: Long): String {

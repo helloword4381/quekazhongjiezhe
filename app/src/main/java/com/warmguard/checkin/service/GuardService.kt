@@ -9,13 +9,18 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.warmguard.checkin.data.Config
 import com.warmguard.checkin.data.ConfigStore
 import com.warmguard.checkin.data.DayState
+import com.warmguard.checkin.data.RecordStore
+import com.warmguard.checkin.data.Slot
 import com.warmguard.checkin.data.StateStore
 import com.warmguard.checkin.util.Notifier
 import com.warmguard.checkin.util.OemCompat
@@ -45,12 +50,22 @@ class GuardService : Service() {
         const val ACTION_REFRESH = "com.warmguard.checkin.ACTION_REFRESH"
         const val ACTION_STOP = "com.warmguard.checkin.ACTION_STOP"
         private const val ACTION_RESPOND = "com.warmguard.checkin.ACTION_RESPOND"
+        internal const val ACTION_TEST = "com.warmguard.checkin.ACTION_TEST"
         const val ACTION_ALARM_CHECK = "com.warmguard.checkin.ACTION_ALARM_CHECK"
         const val EXTRA_ALARM_TYPE = "alarm_type"
 
         private const val ACTION_VOLUME = "com.warmguard.checkin.ACTION_VOLUME"
         private val currentReminder = MutableStateFlow<AlertSession?>(null)
         val reminder = currentReminder.asStateFlow()
+
+        fun testReminder(ctx: Context) {
+            try {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, GuardService::class.java).setAction(ACTION_TEST))
+            } catch (e: Exception) {
+                Log.w(TAG, "test reminder failed", e)
+                Toast.makeText(ctx, "无法启动测试，请打开应用后重试", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         fun volumeKey(ctx: Context, down: Boolean, time: Long, repeat: Boolean) {
             ctx.startService(Intent(ctx, GuardService::class.java).setAction(ACTION_VOLUME)
@@ -116,6 +131,8 @@ class GuardService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var panic: PanicController
+    private val handler = Handler(Looper.getMainLooper())
+    private val endTest = Runnable { finishTest() }
     private val modeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val session = currentReminder.value ?: return
@@ -126,8 +143,37 @@ class GuardService : Service() {
     private fun systemMode() = AlertMode.from(getSystemService(AudioManager::class.java).ringerMode)
 
     private fun setSession(session: AlertSession?) {
+        if (session?.reminder?.isTest != true) handler.removeCallbacks(endTest)
         currentReminder.value = session
         panic.update(scope, session)
+    }
+
+    private fun startTest() {
+        val cfg = ConfigStore.get(this).load()
+        val state = StateStore(this).load()
+        AlarmScheduler.cancelTest(this)
+        if (Reminder.current(cfg, state) != null) {
+            Toast.makeText(this, "当前有真实打卡提醒，请先处理后再测试", Toast.LENGTH_SHORT).show()
+            evaluateAndSchedule()
+            return
+        }
+        val test = Reminder.test()
+        handler.removeCallbacks(endTest)
+        handler.postDelayed(endTest, Reminder.TEST_MS)
+        setSession(test.session(cfg, DayState(), systemMode()))
+        updateNotifications(cfg, state, 0, test)
+    }
+
+    private fun finishTest(response: Intent? = null) {
+        val test = currentReminder.value?.reminder
+        if (test == null || !test.isTest) return
+        if (response != null && response.getStringExtra("date") != test.date) return
+        if (response?.getStringExtra("choice") == ReminderChoice.SNOOZE.name) {
+            AlarmScheduler.scheduleTest(this)
+            Toast.makeText(this, "5 分钟后再次测试", Toast.LENGTH_SHORT).show()
+        }
+        setSession(null)
+        if (ConfigStore.get(this).load().watchEnabled) evaluateAndSchedule() else shutdown()
     }
 
     override fun onCreate() {
@@ -154,7 +200,12 @@ class GuardService : Service() {
                 shutdown()
                 return START_NOT_STICKY
             }
-            ACTION_RESPOND -> evaluateAndSchedule(intent)
+            ACTION_TEST -> startTest()
+            ACTION_RESPOND -> if (intent.getStringExtra("slot") == Slot.OTHER.name) {
+                finishTest(intent)
+            } else {
+                evaluateAndSchedule(intent)
+            }
             ACTION_VOLUME -> currentReminder.value?.let { session ->
                 val next = session.volumeKey(
                     intent.getBooleanExtra("down", false),
@@ -162,7 +213,7 @@ class GuardService : Service() {
                     intent.getBooleanExtra("repeat", false),
                 )
                 setSession(next)
-                if (next.muted && !session.muted) {
+                if (next.muted && !session.muted && !session.reminder.isTest) {
                     val store = StateStore(this)
                     val st = store.load()
                     if (Reminder.current(ConfigStore.get(this).load(), st) == session.reminder) {
@@ -178,6 +229,7 @@ class GuardService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        handler.removeCallbacks(endTest)
         unregisterReceiver(modeReceiver)
         currentReminder.value = null
         try {
@@ -192,6 +244,7 @@ class GuardService : Service() {
 
     private fun evaluateAndSchedule(response: Intent? = null) {
         val cfg = ConfigStore.get(this).load()
+        RecordStore(this).repairLegacyClear(cfg)
         val store = StateStore(this)
         val original = ensureToday(store, cfg)
         val now = System.currentTimeMillis()
@@ -223,8 +276,10 @@ class GuardService : Service() {
         val adj = TimeUtil.businessMinutes(now.toLocalTime(), cfg.morningStart)
         val active = Reminder.current(cfg, st)
         val previous = currentReminder.value
+        // 普通刷新不打断测试，真实提醒到点则立即接管弹窗和播放器。
+        if (previous?.reminder?.isTest == true && active == null) return
         setSession(active?.let {
-            if (previous?.reminder == it) previous.copy(mode = systemMode())
+            if (previous?.reminder == it && previous.muted == (st.mutedSlot == it.slot)) previous.copy(mode = systemMode())
             else it.session(cfg, st, systemMode())
         })
 
@@ -240,6 +295,10 @@ class GuardService : Service() {
         val title: String
         val text: String
         when {
+            active?.isTest == true -> {
+                title = "正在测试打卡提醒"
+                text = "测试不会更改打卡记录或今日状态"
+            }
             !cfg.watchEnabled -> {
                 title = "打卡守护已暂停"
                 text = "点击打开应用可重新开启"
@@ -338,6 +397,7 @@ class GuardService : Service() {
     }
 
     private fun shutdown() {
+        handler.removeCallbacks(endTest)
         currentReminder.value = null
         try {
             panic.stop()

@@ -1,8 +1,10 @@
 package com.warmguard.checkin.data
 
 import android.content.Context
+import com.warmguard.checkin.util.TimeUtil
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDateTime
 
 /** 当日打卡状态 */
 class StateStore(context: Context) {
@@ -52,6 +54,7 @@ class StateStore(context: Context) {
 /** 打卡记录（最多保留 500 条） */
 class RecordStore(context: Context) {
 
+    private val state = StateStore(context)
     private val prefs = context.applicationContext
         .getSharedPreferences("guard_records", Context.MODE_PRIVATE)
 
@@ -107,12 +110,25 @@ class RecordStore(context: Context) {
         prefs.edit().putString(KEY, arr.toString()).apply()
     }
 
-    fun clear() {
-        prefs.edit().remove(KEY).apply()
+    fun clearAndReset(cfg: Config): DayState {
+        val empty = DayState(date = TimeUtil.businessDate(LocalDateTime.now(), cfg.morningStart).toString())
+        prefs.edit().remove(KEY).putLong(CLEARED_AT, System.currentTimeMillis()).apply()
+        state.save(empty)
+        return empty
     }
+
+    /** 旧版清空只会移除 records 键。仅在该键缺失且还标为已打卡时修复。 */
+    fun repairLegacyClear(cfg: Config) {
+        if (prefs.contains(KEY)) return
+        val saved = state.load()
+        if (saved.morningDone || saved.eveningDone) clearAndReset(cfg)
+    }
+
+    fun wasCleared(postTime: Long) = postTime <= prefs.getLong(CLEARED_AT, -1L)
 
     companion object {
         private const val KEY = "records"
+        private const val CLEARED_AT = "cleared_at"
         private const val MAX = 500
     }
 }

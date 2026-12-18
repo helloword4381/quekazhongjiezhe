@@ -130,8 +130,10 @@ private fun ReminderPopup(alert: AlertSession, choose: (ReminderChoice) -> Unit)
             ) {
                 Icon(Icons.Rounded.Alarm, null, Modifier.size(64.dp)
                     .background(WarmOrangeSoft, CircleShape).padding(14.dp), tint = accent)
-                Text("${slot}打卡提醒", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("还没检测到${slot}打卡。选择马上去打后，本时段不再提醒，打卡成功后仍会记录。",
+                Text(alert.reminder.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text(if (alert.reminder.isTest) {
+                    "测试将在 30 秒后结束，不会改变打卡状态。选择“我马上去打”可结束测试，也可选择 5 分钟后再测。"
+                } else "还没检测到${slot}打卡。选择马上去打后，本时段不再提醒，打卡成功后仍会记录。",
                     fontSize = 15.sp, lineHeight = 23.sp, textAlign = TextAlign.Center)
                 val status = when {
                     alert.muted -> "本次提醒已静音"

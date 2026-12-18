@@ -18,12 +18,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ import com.warmguard.checkin.ui.WarmBrownSoft
 import com.warmguard.checkin.ui.WarmCream
 import com.warmguard.checkin.ui.WarmOrange
 import com.warmguard.checkin.ui.WarmOrangeSoft
+import com.warmguard.checkin.ui.WarmRed
 import com.warmguard.checkin.update.UpdateManager
 import com.warmguard.checkin.util.Notifier
 import com.warmguard.checkin.util.OemCompat
@@ -124,6 +127,7 @@ fun AppRoot() {
     var debugNotices by remember { mutableStateOf<List<DebugNotice>>(emptyList()) }
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     var tab by remember { mutableIntStateOf(0) }
+    var confirmClear by remember { mutableStateOf(false) }
     var perms by remember { mutableStateOf(PermState(false, false, false, false)) }
 
     // 每秒刷新时间与当日状态；权限状态每两秒刷新
@@ -249,10 +253,7 @@ fun AppRoot() {
                 )
                 1 -> RecordsScreen(
                     records = records,
-                    onClear = {
-                        RecordStore(ctx).clear()
-                        records = emptyList()
-                    },
+                    onClear = { confirmClear = true },
                     onAddRecord = { slot, minutes, location ->
                         val nowLdt = LocalDateTime.now()
                         val cfgNow = store.load()
@@ -304,14 +305,30 @@ fun AppRoot() {
                     debugNotices = debugNotices,
                     appVersion = updateManager.currentVersionName(),
                     onUpdate = updateConfig,
-                    onClearRecords = {
-                        RecordStore(ctx).clear()
-                        records = emptyList()
-                    },
+                    onClearRecords = { confirmClear = true },
+                    onTestReminder = { GuardService.testReminder(ctx) },
                     onCheckUpdate = { updateManager.checkManual() },
                 )
             }
         }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空记录并重置今日状态？") },
+            text = { Text("所有打卡记录将被永久删除，今日打卡、停止提醒、静音和暂停状态都会重置。若守护已开启且正处于提醒时段，将立即提醒。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    dayState = RecordStore(ctx).clearAndReset(config)
+                    records = emptyList()
+                    NotificationManagerCompat.from(ctx).cancel(Notifier.ID_RECORD)
+                    if (config.watchEnabled) GuardService.refresh(ctx) else GuardService.stop(ctx)
+                }) { Text("清空并重置", color = WarmRed) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
+        )
     }
 
     UpdateHost(updateManager)

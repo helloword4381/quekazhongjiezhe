@@ -129,10 +129,12 @@ object Notifier {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val popup = PendingIntent.getActivity(ctx, ID_PANIC, Intent(ctx, ReminderActivity::class.java), flags)
         fun action(choice: ReminderChoice) = PendingIntent.getForegroundService(
-            ctx, 20 + choice.ordinal, GuardService.responseIntent(ctx, reminder, choice), flags
+            ctx, (if (reminder.isTest) 30 else 20) + choice.ordinal,
+            GuardService.responseIntent(ctx, reminder, choice), flags
         )
-        val title = "${reminder.slot.label}打卡提醒"
-        val text = "还没检测到${reminder.slot.label}打卡，点此打开提醒"
+        val title = reminder.title
+        val text = if (reminder.isTest) "本次测试不影响真实打卡，30 秒后自动结束"
+            else "还没检测到${reminder.slot.label}打卡，点此打开提醒"
         return NotificationCompat.Builder(ctx, CH_PANIC)
             .setSmallIcon(R.drawable.ic_stat_heart)
             .setContentTitle(title)
