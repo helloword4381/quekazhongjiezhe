@@ -146,6 +146,7 @@ fun AppRoot() {
                     ignoringBattery = OemCompat.isIgnoringBatteryOptimizations(ctx),
                     exactAlarm = OemCompat.canScheduleExactAlarms(ctx),
                     fullScreen = OemCompat.canShowFullScreen(ctx),
+                    overlay = OemCompat.canShowOverlay(ctx),
                 )
             }
             i++

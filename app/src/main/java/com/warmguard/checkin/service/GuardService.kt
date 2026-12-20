@@ -131,6 +131,7 @@ class GuardService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var panic: PanicController
+    private val followUpPopup = FollowUpPopup(this, scope)
     private val handler = Handler(Looper.getMainLooper())
     private val endTest = Runnable { finishTest() }
     private val endFollowUp = Runnable { evaluateAndSchedule() }
@@ -235,6 +236,7 @@ class GuardService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        followUpPopup.dismiss()
         handler.removeCallbacks(endFollowUp)
         handler.removeCallbacks(endTest)
         unregisterReceiver(modeReceiver)
@@ -377,6 +379,8 @@ class GuardService : Service() {
             } catch (_: Exception) {
             }
         }
+        if (active?.followUp == true) followUpPopup.show(active, st.followUpUntil)
+        else followUpPopup.dismiss()
     }
 
     private fun updateServiceNotification(title: String, text: String) {
@@ -411,6 +415,7 @@ class GuardService : Service() {
     }
 
     private fun shutdown() {
+        followUpPopup.dismiss()
         ListenerRecovery.cancel()
         Notifier.cancelWarn(this)
         handler.removeCallbacks(endFollowUp)

@@ -49,6 +49,7 @@ data class PermState(
     val listenerConnected: Boolean = false,
     val listenerFailed: Boolean = false,
     val fullScreen: Boolean = true,
+    val overlay: Boolean = false,
 )
 
 @Composable
@@ -234,6 +235,13 @@ fun HomeScreen(
                 ok = perms.notificationsEnabled,
                 actionLabel = "去开启",
                 onAction = { onRequestNotifPermission() },
+            )
+            PermRow(
+                title = "悬浮窗（可选）",
+                subtitle = "点“我马上去打”后仍未打卡，每 5 分钟在其他应用上方弹窗。请允许缺卡终结者显示在上层。",
+                ok = perms.overlay,
+                actionLabel = "去开启",
+                onAction = { OemCompat.openOverlaySettings(ctx) },
             )
             if (android.os.Build.VERSION.SDK_INT >= 34) {
                 PermRow(

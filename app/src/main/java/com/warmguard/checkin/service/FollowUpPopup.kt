@@ -1,0 +1,161 @@
+package com.warmguard.checkin.service
+
+import android.app.Dialog
+import android.app.KeyguardManager
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.PowerManager
+import android.util.Log
+import android.view.Display
+import android.view.KeyEvent
+import android.view.WindowManager.LayoutParams
+import android.widget.Button
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import com.warmguard.checkin.R
+import com.warmguard.checkin.ReminderActivity
+import com.warmguard.checkin.data.ConfigStore
+import com.warmguard.checkin.data.StateStore
+import com.warmguard.checkin.util.Notifier
+import com.warmguard.checkin.util.OemCompat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/** 只补充“我马上去打”之后的弹窗。通知和振动仍由守护服务统一管理。 */
+internal class FollowUpPopup(private val ctx: Context, private val scope: CoroutineScope) {
+    private var job: Job? = null
+    private var roundEnd = 0L
+
+    fun dismiss() {
+        job?.cancel()
+        job = null
+        roundEnd = 0L
+    }
+
+    fun show(reminder: Reminder, until: Long) {
+        if (roundEnd == until || !reminder.followUp || !OemCompat.canShowOverlay(ctx)) return
+        dismiss()
+        roundEnd = until
+        job = scope.launch(Dispatchers.Main.immediate) {
+            // 给系统全屏通知和前台页面优先展示的机会。同一轮刷新不会再次弹出。
+            delay(500)
+            if (!stillDue(reminder, until) || ReminderActivity.visible.value) return@launch
+            try {
+                if (!isUnlocked()) {
+                    // 悬浮窗不能替代锁屏界面。仅在用户也允许全屏提醒时补发一次锁屏页面请求。
+                    val nm = ctx.getSystemService(NotificationManager::class.java)
+                    val importance = nm.getNotificationChannel(Notifier.CH_PANIC)?.importance ?: 0
+                    if (nm.areNotificationsEnabled() && importance >= NotificationManager.IMPORTANCE_HIGH &&
+                        OemCompat.canShowFullScreen(ctx)
+                    ) {
+                        try {
+                            ctx.startActivity(Intent(ctx, ReminderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (e: RuntimeException) {
+                            Log.w("FollowUpPopup", "Lock screen reminder unavailable", e)
+                        }
+                    }
+                    awaitUnlock()
+                    if (!stillDue(reminder, until) || ReminderActivity.visible.value) return@launch
+                }
+                val dialog = createDialog(reminder, until)
+                dialog.show()
+                try {
+                    // 用户从通知进入全屏提醒时，立即收起同一轮的悬浮窗。
+                    ReminderActivity.visible.first { it }
+                } finally {
+                    dialog.dismiss()
+                }
+            } catch (e: RuntimeException) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w("FollowUpPopup", "Popup unavailable, keeping reminder notification", e)
+            }
+        }
+    }
+
+    private fun isUnlocked() = ctx.getSystemService(PowerManager::class.java).isInteractive &&
+        !ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    // 只在本轮弹窗有效期间等待解锁。打卡、超时、停止守护都会取消等待并注销接收器。
+    private suspend fun awaitUnlock() {
+        val unlocked = CompletableDeferred<Unit>()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (isUnlocked()) unlocked.complete(Unit)
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        ContextCompat.registerReceiver(ctx, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        try {
+            if (!isUnlocked()) unlocked.await()
+        } finally {
+            ctx.unregisterReceiver(receiver)
+        }
+    }
+
+    private fun stillDue(reminder: Reminder, until: Long): Boolean {
+        val now = System.currentTimeMillis()
+        if (roundEnd != until || until <= now || !OemCompat.canShowOverlay(ctx)) return false
+        val state = StateStore(ctx).load()
+        return state.followUpUntil == until && Reminder.current(ConfigStore.get(ctx).load(), state, now) == reminder
+    }
+
+    private fun createDialog(reminder: Reminder, until: Long): Dialog {
+        val type = LayoutParams.TYPE_APPLICATION_OVERLAY
+        val windowContext = if (Build.VERSION.SDK_INT >= 30) {
+            val display = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            ctx.createDisplayContext(display).createWindowContext(type, null)
+        } else ctx
+        val dialog = Dialog(windowContext, android.R.style.Theme_Material_Light_Dialog_NoActionBar)
+        val window = requireNotNull(dialog.window)
+        window.setType(type)
+        window.setBackgroundDrawable(GradientDrawable().apply {
+            setColor(ctx.getColor(R.color.warm_cream))
+            cornerRadius = 24 * windowContext.resources.displayMetrics.density
+        })
+        window.setDimAmount(0.25f)
+        dialog.setContentView(R.layout.follow_up_popup)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.findViewById<TextView>(R.id.follow_title).text = reminder.title
+        fun snooze() {
+            if (stillDue(reminder, until)) {
+                ctx.startService(GuardService.responseIntent(ctx, reminder, ReminderChoice.SNOOZE))
+            }
+        }
+        dialog.setOnCancelListener { snooze() }
+        dialog.findViewById<Button>(R.id.follow_snooze).apply {
+            text = ReminderChoice.SNOOZE.label
+            setOnClickListener { snooze() }
+        }
+        dialog.findViewById<Button>(R.id.follow_go).apply {
+            text = ReminderChoice.GO.label
+            setOnClickListener {
+                if (stillDue(reminder, until)) {
+                    // 复用通知栏按钮的入口，打开云之家并重新计时，绝不代记打卡。
+                    runCatching {
+                        ctx.startActivity(ReminderActivity.goIntent(ctx, reminder).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.onFailure { Log.w("FollowUpPopup", "Could not open reminder action", it) }
+                }
+            }
+        }
+        dialog.setOnKeyListener { _, key, event ->
+            val down = key == KeyEvent.KEYCODE_VOLUME_DOWN
+            if (!down && key != KeyEvent.KEYCODE_VOLUME_UP) return@setOnKeyListener false
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                GuardService.volumeKey(ctx, down, event.eventTime, event.repeatCount > 0)
+            }
+            true
+        }
+        return dialog
+    }
+}

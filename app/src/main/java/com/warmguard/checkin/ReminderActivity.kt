@@ -60,6 +60,8 @@ import com.warmguard.checkin.ui.WarmCream
 import com.warmguard.checkin.ui.WarmOrangeSoft
 import com.warmguard.checkin.ui.WhiteCard
 import com.warmguard.checkin.util.OemCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -78,6 +80,8 @@ class ReminderActivity : ComponentActivity() {
     }
 
     companion object {
+        private val showing = MutableStateFlow(false)
+        internal val visible = showing.asStateFlow()
         private const val ACTION_GO = "com.warmguard.checkin.GO_CHECK_IN"
         fun goIntent(ctx: Context, reminder: Reminder) =
             Intent(ctx, ReminderActivity::class.java).setAction(ACTION_GO)
@@ -168,6 +172,16 @@ class ReminderActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!isFinishing) showing.value = true
+    }
+
+    override fun onStop() {
+        showing.value = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         readAlarmLevel.run()
@@ -233,9 +247,13 @@ private fun ReminderPopup(alert: AlertSession, alarmLevel: AlarmLevel?, choose: 
                 Text(if (alert.reminder.isTest) {
                     "选择“我马上去打”会打开云之家并结束测试，不影响真实提醒。也可选择 5 分钟后再测。"
                 } else if (alert.reminder.followUp) {
-                    "点击“我马上去打”可再次打开云之家。未检测到打卡时，每 5 分钟提醒一次，不响铃。"
-                } else "还没检测到${slot}打卡。点击“我马上去打”打开云之家，5 分钟后若仍未打卡，将无声提醒。",
+                    "点击“我马上去打”可再次打开云之家。未检测到打卡时，每 5 分钟弹窗提醒，不响铃。"
+                } else "还没检测到${slot}打卡。点击“我马上去打”打开云之家，5 分钟后若仍未打卡，会再次弹窗，不响铃。",
                     fontSize = 15.sp, lineHeight = 23.sp, textAlign = TextAlign.Center)
+                if (!alert.reminder.isTest && !OemCompat.canShowOverlay(LocalContext.current)) {
+                    Text("要在云之家上方收到后续弹窗，请在首页开启悬浮窗。", fontSize = 13.sp,
+                        textAlign = TextAlign.Center, color = accent)
+                }
                 val status = when {
                     alert.muted -> "本次提醒已静音 · 按音量加恢复"
                     alert.mode == AlertMode.RING -> "本轮音量 ${alert.volume}%" +

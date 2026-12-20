@@ -2,6 +2,7 @@ package com.warmguard.checkin
 
 import android.app.AlarmManager
 import android.app.Application
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -12,6 +13,8 @@ import android.os.Looper
 import android.os.Process
 import android.service.notification.StatusBarNotification
 import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.Button
 import com.warmguard.checkin.data.CheckInRecord
 import com.warmguard.checkin.data.Config as GuardConfig
 import com.warmguard.checkin.data.ConfigStore
@@ -45,9 +48,20 @@ import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowNotificationManager
+import org.robolectric.shadows.ShadowSettings
 import java.time.Duration
 import java.time.LocalDate
+
+@Implements(NotificationManager::class)
+class FullScreenAllowed : ShadowNotificationManager() {
+    @Implementation(minSdk = 34)
+    fun canUseFullScreenIntent() = true
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -285,6 +299,154 @@ class GuardIntegrationTest {
             assertTrue(alarms.any { it.triggerAtMs == saved.snoozeUntil })
         } finally {
             activity.destroy()
+        }
+    }
+
+    private fun nextFollowUp() {
+        state.save(state.load().copy(snoozeUntil = System.currentTimeMillis() - 1))
+        send(GuardService.ACTION_ALARM_CHECK)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
+    }
+
+    @Test fun everyMissedFollowUpPresentsOneSilentPopupUntilCheckIn() {
+        ShadowSettings.setCanDrawOverlays(true)
+        send(GuardService.ACTION_START)
+        answer(ReminderChoice.GO)
+        assertNull(ShadowDialog.getLatestDialog())
+        app.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_NORMAL
+        nextFollowUp()
+        val first = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(first.isShowing)
+        assertEquals(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, first.window!!.attributes.type)
+        assertEquals(AlertMode.VIBRATE, GuardService.reminder.value?.mode)
+        assertTrue(notification?.fullScreenIntent != null)
+        send(GuardService.ACTION_REFRESH)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(first, ShadowDialog.getLatestDialog())
+        assertTrue(first.findViewById<Button>(R.id.follow_snooze).performClick())
+        service.onStartCommand(requireNotNull(shadowOf(app).nextStartedService), 0, 8)
+        assertFalse(first.isShowing)
+        assertNull(GuardService.reminder.value)
+        assertTrue(state.load().snoozeUntil > System.currentTimeMillis())
+        assertEquals(Slot.MORNING, state.load().followUpSlot)
+
+        nextFollowUp()
+        val second = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(second !== first && second.isShowing)
+        assertEquals(AlertMode.VIBRATE, GuardService.reminder.value?.mode)
+        records.add(CheckInRecord(1, date, Slot.MORNING, "08:18", "08:18:00", "", 1, "manual", "", ""))
+        state.save(state.load().checkedIn(Slot.MORNING, "08:18"))
+        send(GuardService.ACTION_REFRESH)
+        assertFalse(second.isShowing)
+        assertNull(notification)
+        assertNull(state.load().followUpSlot)
+    }
+
+    @Test fun unansweredPopupClosesAndAppearsAgainNextRound() {
+        ShadowSettings.setCanDrawOverlays(true)
+        send(GuardService.ACTION_START)
+        answer(ReminderChoice.GO)
+        nextFollowUp()
+        val first = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(first.isShowing)
+        val due = state.load().snoozeUntil
+        state.save(state.load().copy(followUpUntil = System.currentTimeMillis() - 1))
+        send(GuardService.ACTION_REFRESH)
+        assertFalse(first.isShowing)
+        assertNull(notification)
+        assertTrue(alarms.any { it.triggerAtMs == due })
+        nextFollowUp()
+        val next = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(next !== first && next.isShowing)
+        val screen = Robolectric.buildActivity(ReminderActivity::class.java).setup()
+        try {
+            assertFalse(next.isShowing)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test fun quietFollowUpPopupCanOpenCloudAgainWithoutRinging() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val cloud = ComponentName("com.kdweibo.client", "com.kdweibo.client.Home")
+        shadowOf(app.packageManager).apply {
+            addActivityIfNotPresent(cloud).exported = true
+            addIntentFilterForActivity(cloud, IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            })
+        }
+        send(GuardService.ACTION_START)
+        answer(ReminderChoice.GO)
+        nextFollowUp()
+        assertEquals(AlertMode.QUIET, GuardService.reminder.value?.mode)
+        val dialog = requireNotNull(ShadowDialog.getLatestDialog())
+        dialog.findViewById<Button>(R.id.follow_go).performClick()
+        val go = requireNotNull(shadowOf(app).nextStartedActivity)
+        assertEquals(ReminderActivity::class.java.name, go.component?.className)
+        val action = Robolectric.buildActivity(ReminderActivity::class.java, go).create()
+        try {
+            assertEquals(cloud, shadowOf(app).nextStartedActivity.component)
+            service.onStartCommand(requireNotNull(shadowOf(app).nextStartedService), 0, 9)
+            assertFalse(dialog.isShowing)
+            assertNull(GuardService.reminder.value)
+            assertEquals(Slot.MORNING, state.load().followUpSlot)
+            assertFalse(state.load().morningDone)
+        } finally {
+            action.destroy()
+        }
+    }
+
+    @Test @Config(shadows = [FullScreenAllowed::class])
+    fun lockedFollowUpRequestsReminderActivityWhenFullScreenNotificationWasMissed() {
+        ShadowSettings.setCanDrawOverlays(true)
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        send(GuardService.ACTION_START)
+        answer(ReminderChoice.GO)
+        nextFollowUp()
+        assertNull(ShadowDialog.getLatestDialog())
+        val launch = requireNotNull(shadowOf(app).nextStartedActivity)
+        assertEquals(ReminderActivity::class.java.name, launch.component?.className)
+        assertTrue(launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        send(GuardService.ACTION_REFRESH)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertNull(shadowOf(app).nextStartedActivity)
+        // 厂商没有实际拉起锁屏页面，本轮内解锁后仍应能看到悬浮窗。
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(false)
+        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
+    }
+
+    @Test fun unlockingAfterFollowUpEndedDoesNotShowStalePopup() {
+        ShadowSettings.setCanDrawOverlays(true)
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        send(GuardService.ACTION_START)
+        answer(ReminderChoice.GO)
+        nextFollowUp()
+        answer(ReminderChoice.SNOOZE)
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(false)
+        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(ShadowDialog.getLatestDialog())
+        assertNull(GuardService.reminder.value)
+    }
+
+    @Test fun noOverlayWithoutPermissionOrWhenFullScreenIsAlreadyVisible() {
+        ShadowSettings.setCanDrawOverlays(false)
+        send(GuardService.ACTION_START)
+        answer(ReminderChoice.GO)
+        nextFollowUp()
+        assertNull(ShadowDialog.getLatestDialog())
+        assertTrue(notification?.fullScreenIntent != null)
+        val screen = Robolectric.buildActivity(ReminderActivity::class.java).setup()
+        try {
+            ShadowSettings.setCanDrawOverlays(true)
+            send(GuardService.ACTION_REFRESH)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertNull(ShadowDialog.getLatestDialog())
+            assertNull(shadowOf(app).nextStartedActivity)
+        } finally {
+            screen.pause().stop().destroy()
         }
     }
 

@@ -67,6 +67,13 @@ object OemCompat {
         openAppDetails(ctx)
     }
 
+    fun canShowOverlay(ctx: Context) = Settings.canDrawOverlays(ctx)
+
+    fun openOverlaySettings(ctx: Context) {
+        if (safeStart(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))) return
+        if (!safeStart(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))) openAppDetails(ctx)
+    }
+
     fun openNotificationAccess(ctx: Context) {
         safeStart(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
