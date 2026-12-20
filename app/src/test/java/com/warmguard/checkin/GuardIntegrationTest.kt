@@ -13,8 +13,11 @@ import android.os.Looper
 import android.os.Process
 import android.service.notification.StatusBarNotification
 import android.view.KeyEvent
+import android.view.View.MeasureSpec
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ScrollView
+import android.widget.TextView
 import com.warmguard.checkin.data.CheckInRecord
 import com.warmguard.checkin.data.Config as GuardConfig
 import com.warmguard.checkin.data.ConfigStore
@@ -28,6 +31,7 @@ import com.warmguard.checkin.data.SoundMode
 import com.warmguard.checkin.service.AlarmScheduler
 import com.warmguard.checkin.service.AlertMode
 import com.warmguard.checkin.service.CheckInNotificationListener
+import com.warmguard.checkin.service.FollowUpFrame
 import com.warmguard.checkin.service.GuardService
 import com.warmguard.checkin.service.PanicController
 import com.warmguard.checkin.service.Reminder
@@ -306,6 +310,36 @@ class GuardIntegrationTest {
         state.save(state.load().copy(snoozeUntil = System.currentTimeMillis() - 1))
         send(GuardService.ACTION_ALARM_CHECK)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
+    }
+
+    @Test fun followUpKeepsFullLabelsAndSizesCardFromAvailableWidth() {
+        ShadowSettings.setCanDrawOverlays(true)
+        send(GuardService.ACTION_START)
+        answer(ReminderChoice.GO)
+        nextFollowUp()
+        val dialog = requireNotNull(ShadowDialog.getLatestDialog())
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, dialog.window!!.attributes.width)
+        assertEquals("未检测到上班打卡", dialog.findViewById<TextView>(R.id.follow_title).text.toString())
+        assertEquals("去云之家打卡", dialog.findViewById<Button>(R.id.follow_go).text.toString())
+        assertEquals("5 分钟后提醒我", dialog.findViewById<Button>(R.id.follow_snooze).text.toString())
+        val card = dialog.findViewById<ScrollView>(R.id.follow_card)
+        val host = card.parent as FollowUpFrame
+        val density = host.resources.displayMetrics.density
+        for (width in listOf(320, 390, 800, 360)) {
+            host.measure(
+                MeasureSpec.makeMeasureSpec((width * density).toInt(), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec((640 * density).toInt(), MeasureSpec.AT_MOST)
+            )
+            host.layout(0, 0, host.measuredWidth, host.measuredHeight)
+            assertEquals(minOf(width - 32, 384) * density, card.width.toFloat(), 1f)
+            assertEquals(card.left.toFloat(), (host.width - card.right).toFloat(), 1f)
+            for (id in listOf(R.id.follow_title, R.id.follow_note, R.id.follow_go, R.id.follow_snooze)) {
+                val view = dialog.findViewById<TextView>(id)
+                val layout = requireNotNull(view.layout)
+                assertEquals(view.text.length, layout.getLineEnd(layout.lineCount - 1))
+                assertTrue((0 until layout.lineCount).all { layout.getEllipsisCount(it) == 0 })
+            }
+        }
     }
 
     @Test fun everyMissedFollowUpPresentsOneSilentPopupUntilCheckIn() {

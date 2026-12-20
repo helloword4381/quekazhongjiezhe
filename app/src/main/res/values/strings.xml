@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">缺卡终结者</string>
-    <string name="follow_up_note">可以再次打开云之家打卡。若仍未检测到打卡，5 分钟后会再次提醒，不响铃。</string>
+    <string name="follow_up_title">未检测到%1$s打卡</string>
+    <string name="follow_up_note">请在云之家确认打卡是否成功。</string>
+    <string name="follow_up_go">去云之家打卡</string>
+    <string name="follow_up_snooze">5 分钟后提醒我</string>
     <string name="listener_label">缺卡终结者 · 通知监听</string>
 </resources>

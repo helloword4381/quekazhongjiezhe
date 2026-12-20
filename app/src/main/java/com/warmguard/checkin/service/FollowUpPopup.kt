@@ -7,7 +7,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.PowerManager
@@ -119,14 +120,14 @@ internal class FollowUpPopup(private val ctx: Context, private val scope: Corout
         val dialog = Dialog(windowContext, android.R.style.Theme_Material_Light_Dialog_NoActionBar)
         val window = requireNotNull(dialog.window)
         window.setType(type)
-        window.setBackgroundDrawable(GradientDrawable().apply {
-            setColor(ctx.getColor(R.color.warm_cream))
-            cornerRadius = 24 * windowContext.resources.displayMetrics.density
-        })
-        window.setDimAmount(0.25f)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.setDimAmount(0.32f)
         dialog.setContentView(R.layout.follow_up_popup)
+        // Floating themes otherwise let WRAP_CONTENT shrink the whole window to the app label.
+        window.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         dialog.setCanceledOnTouchOutside(false)
-        dialog.findViewById<TextView>(R.id.follow_title).text = reminder.title
+        dialog.findViewById<TextView>(R.id.follow_title).text =
+            windowContext.getString(R.string.follow_up_title, reminder.slot.label)
         fun snooze() {
             if (stillDue(reminder, until)) {
                 ctx.startService(GuardService.responseIntent(ctx, reminder, ReminderChoice.SNOOZE))
@@ -134,11 +135,9 @@ internal class FollowUpPopup(private val ctx: Context, private val scope: Corout
         }
         dialog.setOnCancelListener { snooze() }
         dialog.findViewById<Button>(R.id.follow_snooze).apply {
-            text = ReminderChoice.SNOOZE.label
             setOnClickListener { snooze() }
         }
         dialog.findViewById<Button>(R.id.follow_go).apply {
-            text = ReminderChoice.GO.label
             setOnClickListener {
                 if (stillDue(reminder, until)) {
                     // 复用通知栏按钮的入口，打开云之家并重新计时，绝不代记打卡。

@@ -1,54 +1,102 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.warmguard.checkin.service.FollowUpFrame xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
-    <LinearLayout
+    android:layout_height="wrap_content"
+    android:clipToPadding="false"
+    android:paddingVertical="12dp">
+
+    <ScrollView
+        android:id="@+id/follow_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:gravity="center_horizontal"
-        android:padding="24dp">
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textColor="#B83F18"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-        <TextView
-            android:id="@+id/follow_title"
+        android:layout_gravity="center_horizontal"
+        android:background="@drawable/follow_card"
+        android:elevation="4dp"
+        android:overScrollMode="ifContentScrolls">
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center"
-            android:textColor="#4A3B32"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="18dp"
-            android:gravity="center"
-            android:text="@string/follow_up_note"
-            android:textColor="#695448"
-            android:textSize="15sp" />
-        <Button
-            android:id="@+id/follow_go"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="54dp"
-            android:backgroundTint="#B83F18"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp" />
-        <Button
-            android:id="@+id/follow_snooze"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:minHeight="54dp"
-            android:backgroundTint="#FFE3D2"
-            android:textColor="#4A3B32"
-            android:textSize="16sp" />
-    </LinearLayout>
-</ScrollView>
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingHorizontal="20dp"
+            android:paddingVertical="22dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <ImageView
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:contentDescription="@null"
+                    android:src="@mipmap/ic_launcher" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="@string/app_name"
+                    android:textColor="#B83F18"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/follow_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:breakStrategy="balanced"
+                android:gravity="center"
+                android:textColor="#392B24"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/follow_note"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:breakStrategy="balanced"
+                android:gravity="center"
+                android:text="@string/follow_up_note"
+                android:textColor="#695448"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/follow_go"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/follow_primary"
+                android:breakStrategy="balanced"
+                android:minHeight="52dp"
+                android:padding="10dp"
+                android:singleLine="false"
+                android:stateListAnimator="@null"
+                android:text="@string/follow_up_go"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/follow_snooze"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/follow_secondary"
+                android:breakStrategy="balanced"
+                android:minHeight="52dp"
+                android:padding="10dp"
+                android:singleLine="false"
+                android:stateListAnimator="@null"
+                android:text="@string/follow_up_snooze"
+                android:textAllCaps="false"
+                android:textColor="#753417"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </ScrollView>
+</com.warmguard.checkin.service.FollowUpFrame>

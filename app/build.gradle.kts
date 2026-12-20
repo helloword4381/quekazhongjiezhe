@@ -21,8 +21,8 @@ android {
         applicationId = "com.warmguard.checkin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.3.10"
+        versionCode = 16
+        versionName = "1.3.11"
     }
 
     signingConfigs {
