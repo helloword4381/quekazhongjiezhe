@@ -69,6 +69,13 @@ object OemCompat {
 
     fun canShowOverlay(ctx: Context) = Settings.canDrawOverlays(ctx)
 
+    fun openReminderChannel(ctx: Context) {
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, Notifier.CH_PANIC)
+        if (!safeStart(ctx, intent)) openAppDetails(ctx)
+    }
+
     fun openOverlaySettings(ctx: Context) {
         if (safeStart(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))) return
         if (!safeStart(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))) openAppDetails(ctx)

@@ -251,7 +251,7 @@ private fun ReminderPopup(alert: AlertSession, alarmLevel: AlarmLevel?, choose: 
                 } else "还没检测到${slot}打卡。点击“我马上去打”打开云之家，5 分钟后若仍未打卡，会再次弹窗，不响铃。",
                     fontSize = 15.sp, lineHeight = 23.sp, textAlign = TextAlign.Center)
                 if (!alert.reminder.isTest && !OemCompat.canShowOverlay(LocalContext.current)) {
-                    Text("要在云之家上方收到后续弹窗，请在首页开启悬浮窗。", fontSize = 13.sp,
+                    Text("要在其他应用上方看到打卡提醒，请在首页开启悬浮窗。", fontSize = 13.sp,
                         textAlign = TextAlign.Center, color = accent)
                 }
                 val status = when {

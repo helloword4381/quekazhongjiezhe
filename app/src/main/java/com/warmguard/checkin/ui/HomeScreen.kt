@@ -50,6 +50,7 @@ data class PermState(
     val listenerFailed: Boolean = false,
     val fullScreen: Boolean = true,
     val overlay: Boolean = false,
+    val reminderHigh: Boolean = false,
 )
 
 @Composable
@@ -236,9 +237,18 @@ fun HomeScreen(
                 actionLabel = "去开启",
                 onAction = { onRequestNotifPermission() },
             )
+            if (perms.notificationsEnabled && !perms.reminderHigh) {
+                PermRow(
+                    title = "未打卡提醒",
+                    subtitle = "通知渠道已关闭或重要性偏低，可能无法弹出锁屏提醒。请开启并设为高重要性。",
+                    ok = false,
+                    actionLabel = "去设置",
+                    onAction = { OemCompat.openReminderChannel(ctx) },
+                )
+            }
             PermRow(
                 title = "悬浮窗（可选）",
-                subtitle = "点“我马上去打”后仍未打卡，每 5 分钟在其他应用上方弹窗。请允许缺卡终结者显示在上层。",
+                subtitle = "允许在其他应用上方显示首次和后续打卡提醒。关闭后，后台提醒可能只显示通知。",
                 ok = perms.overlay,
                 actionLabel = "去开启",
                 onAction = { OemCompat.openOverlaySettings(ctx) },

@@ -312,6 +312,128 @@ class GuardIntegrationTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
     }
 
+    @Test @Config(sdk = [34, 35])
+    fun firstAlarmAndRegularSnoozeShowOverlayWithoutGoingToCloud() {
+        ShadowSettings.setCanDrawOverlays(true)
+        app.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_NORMAL
+        send(GuardService.ACTION_ALARM_CHECK)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(AlertMode.RING, GuardService.reminder.value?.mode)
+        assertTrue(notification?.fullScreenIntent != null)
+        val first = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(first.isShowing)
+        assertEquals("上班打卡提醒", first.findViewById<TextView>(R.id.follow_title).text.toString())
+        send(GuardService.ACTION_REFRESH)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(first, ShadowDialog.getLatestDialog())
+        first.findViewById<Button>(R.id.follow_snooze).performClick()
+        service.onStartCommand(requireNotNull(shadowOf(app).nextStartedService), 0, 2)
+        assertFalse(first.isShowing)
+        assertNull(state.load().followUpSlot)
+        assertTrue(state.load().snoozeUntil > System.currentTimeMillis())
+
+        nextFollowUp()
+        val second = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(second !== first && second.isShowing)
+        assertEquals(AlertMode.RING, GuardService.reminder.value?.mode)
+        records.add(CheckInRecord(1, date, Slot.MORNING, "08:18", "08:18:00", "", 1, "manual", "", ""))
+        state.save(state.load().checkedIn(Slot.MORNING, "08:18"))
+        send(GuardService.ACTION_REFRESH)
+        assertFalse(second.isShowing)
+    }
+
+    @Test @Config(sdk = [34, 35], shadows = [FullScreenAllowed::class])
+    fun firstAlarmOnLockScreenRequestsPageOnceAndFallsBackOnUnlock() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val lock = shadowOf(app.getSystemService(KeyguardManager::class.java))
+        lock.setKeyguardLocked(true)
+        send(GuardService.ACTION_ALARM_CHECK)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(ReminderActivity::class.java.name, shadowOf(app).nextStartedActivity?.component?.className)
+        assertNull(ShadowDialog.getLatestDialog())
+        send(GuardService.ACTION_REFRESH)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertNull(shadowOf(app).nextStartedActivity)
+        lock.setKeyguardLocked(false)
+        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
+    }
+
+    @Test @Config(sdk = [34, 35])
+    fun firstAlarmRespectsOverlayPermissionAndDoesNotCoverVisiblePage() {
+        ShadowSettings.setCanDrawOverlays(false)
+        send(GuardService.ACTION_ALARM_CHECK)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertNull(ShadowDialog.getLatestDialog())
+        assertTrue(notification?.fullScreenIntent != null)
+        val screen = Robolectric.buildActivity(ReminderActivity::class.java).setup()
+        try {
+            ShadowSettings.setCanDrawOverlays(true)
+            send(GuardService.ACTION_REFRESH)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertNull(ShadowDialog.getLatestDialog())
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test @Config(sdk = [34, 35], shadows = [FullScreenAllowed::class])
+    fun disabledReminderChannelPreventsManualLockScreenLaunch() {
+        ShadowSettings.setCanDrawOverlays(true)
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        assertTrue(Notifier.hasHighPriorityReminder(app))
+        app.getSystemService(NotificationManager::class.java).deleteNotificationChannel(Notifier.CH_PANIC)
+        assertFalse(Notifier.hasHighPriorityReminder(app))
+        send(GuardService.ACTION_ALARM_CHECK)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertNull(ShadowDialog.getLatestDialog())
+        answer(ReminderChoice.SNOOZE)
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(false)
+        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(ShadowDialog.getLatestDialog())
+    }
+
+    @Test @Config(sdk = [34, 35])
+    fun eveningAlarmReplacesBackgroundTestAndClosesWhenReminderPageOpens() {
+        ShadowSettings.setCanDrawOverlays(true)
+        ConfigStore(app).save(cfg.copy(watchEnabled = false))
+        send(GuardService.ACTION_TEST)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        val test = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(test.isShowing)
+        ConfigStore(app).save(cfg.copy(morningPanicUntil = 0, eveningPanic = 0, eveningPanicUntil = 1440))
+        send(GuardService.ACTION_ALARM_CHECK)
+        assertFalse(test.isShowing)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        val evening = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(evening.isShowing)
+        assertEquals("下班打卡提醒", evening.findViewById<TextView>(R.id.follow_title).text.toString())
+        val screen = Robolectric.buildActivity(ReminderActivity::class.java).setup()
+        try {
+            assertFalse(evening.isShowing)
+            assertEquals(Slot.EVENING, GuardService.reminder.value?.reminder?.slot)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test @Config(sdk = [34, 35])
+    fun backgroundTestOverlayTimesOutWithoutChangingAttendance() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val original = seedCheckIn()
+        send(GuardService.ACTION_TEST)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        val dialog = requireNotNull(ShadowDialog.getLatestDialog())
+        assertTrue(dialog.isShowing)
+        assertEquals("测试提醒", dialog.findViewById<TextView>(R.id.follow_title).text.toString())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Reminder.TEST_MS))
+        assertFalse(dialog.isShowing)
+        assertEquals(original, state.load())
+    }
+
     @Test fun followUpKeepsFullLabelsAndSizesCardFromAvailableWidth() {
         ShadowSettings.setCanDrawOverlays(true)
         send(GuardService.ACTION_START)

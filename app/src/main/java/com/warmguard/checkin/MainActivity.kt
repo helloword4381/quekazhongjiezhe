@@ -143,6 +143,7 @@ fun AppRoot() {
                     listenerConnected = CheckInNotificationListener.connected,
                     listenerFailed = ListenerRecovery.failed,
                     notificationsEnabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
+                    reminderHigh = Notifier.hasHighPriorityReminder(ctx),
                     ignoringBattery = OemCompat.isIgnoringBatteryOptimizations(ctx),
                     exactAlarm = OemCompat.canScheduleExactAlarms(ctx),
                     fullScreen = OemCompat.canShowFullScreen(ctx),

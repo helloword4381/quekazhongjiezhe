@@ -2,7 +2,6 @@ package com.warmguard.checkin.service
 
 import android.app.Dialog
 import android.app.KeyguardManager
-import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -33,21 +32,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** 只补充“我马上去打”之后的弹窗。通知和振动仍由守护服务统一管理。 */
-internal class FollowUpPopup(private val ctx: Context, private val scope: CoroutineScope) {
+/** 前台页面或系统全屏通知未显示时，补充本轮提醒。声音和通知由守护服务管理。 */
+internal class ReminderWindow(private val ctx: Context, private val scope: CoroutineScope) {
     private var job: Job? = null
-    private var roundEnd = 0L
+    private var current: Reminder? = null
+    private var followUpUntil = 0L
 
     fun dismiss() {
         job?.cancel()
         job = null
-        roundEnd = 0L
+        current = null
+        followUpUntil = 0L
     }
 
     fun show(reminder: Reminder, until: Long) {
-        if (roundEnd == until || !reminder.followUp || !OemCompat.canShowOverlay(ctx)) return
+        if (!OemCompat.canShowOverlay(ctx)) return dismiss()
+        if (current == reminder && followUpUntil == until) return
         dismiss()
-        roundEnd = until
+        current = reminder
+        followUpUntil = until
         job = scope.launch(Dispatchers.Main.immediate) {
             // 给系统全屏通知和前台页面优先展示的机会。同一轮刷新不会再次弹出。
             delay(500)
@@ -55,15 +58,11 @@ internal class FollowUpPopup(private val ctx: Context, private val scope: Corout
             try {
                 if (!isUnlocked()) {
                     // 悬浮窗不能替代锁屏界面。仅在用户也允许全屏提醒时补发一次锁屏页面请求。
-                    val nm = ctx.getSystemService(NotificationManager::class.java)
-                    val importance = nm.getNotificationChannel(Notifier.CH_PANIC)?.importance ?: 0
-                    if (nm.areNotificationsEnabled() && importance >= NotificationManager.IMPORTANCE_HIGH &&
-                        OemCompat.canShowFullScreen(ctx)
-                    ) {
+                    if (Notifier.hasHighPriorityReminder(ctx) && OemCompat.canShowFullScreen(ctx)) {
                         try {
                             ctx.startActivity(Intent(ctx, ReminderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         } catch (e: RuntimeException) {
-                            Log.w("FollowUpPopup", "Lock screen reminder unavailable", e)
+                            Log.w("ReminderWindow", "Lock screen reminder unavailable", e)
                         }
                     }
                     awaitUnlock()
@@ -79,7 +78,8 @@ internal class FollowUpPopup(private val ctx: Context, private val scope: Corout
                 }
             } catch (e: RuntimeException) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.w("FollowUpPopup", "Popup unavailable, keeping reminder notification", e)
+                current = null // 下次刷新可重试，通知仍可操作。
+                Log.w("ReminderWindow", "Popup unavailable, keeping reminder notification", e)
             }
         }
     }
@@ -105,10 +105,14 @@ internal class FollowUpPopup(private val ctx: Context, private val scope: Corout
     }
 
     private fun stillDue(reminder: Reminder, until: Long): Boolean {
+        if (current != reminder || followUpUntil != until || GuardService.reminder.value?.reminder != reminder ||
+            !OemCompat.canShowOverlay(ctx)) return false
+        // 测试由服务的 30 秒计时结束，不依赖真实打卡状态。
+        if (reminder.isTest) return true
         val now = System.currentTimeMillis()
-        if (roundEnd != until || until <= now || !OemCompat.canShowOverlay(ctx)) return false
         val state = StateStore(ctx).load()
-        return state.followUpUntil == until && Reminder.current(ConfigStore.get(ctx).load(), state, now) == reminder
+        if (reminder.followUp && (until <= now || state.followUpUntil != until)) return false
+        return Reminder.current(ConfigStore.get(ctx).load(), state, now) == reminder
     }
 
     private fun createDialog(reminder: Reminder, until: Long): Dialog {
@@ -126,8 +130,14 @@ internal class FollowUpPopup(private val ctx: Context, private val scope: Corout
         // Floating themes otherwise let WRAP_CONTENT shrink the whole window to the app label.
         window.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         dialog.setCanceledOnTouchOutside(false)
-        dialog.findViewById<TextView>(R.id.follow_title).text =
+        dialog.findViewById<TextView>(R.id.follow_title).text = if (reminder.followUp) {
             windowContext.getString(R.string.follow_up_title, reminder.slot.label)
+        } else reminder.title
+        if (!reminder.followUp) {
+            dialog.findViewById<TextView>(R.id.follow_note).setText(
+                if (reminder.isTest) R.string.test_popup_note else R.string.first_popup_note
+            )
+        }
         fun snooze() {
             if (stillDue(reminder, until)) {
                 ctx.startService(GuardService.responseIntent(ctx, reminder, ReminderChoice.SNOOZE))
@@ -143,7 +153,7 @@ internal class FollowUpPopup(private val ctx: Context, private val scope: Corout
                     // 复用通知栏按钮的入口，打开云之家并重新计时，绝不代记打卡。
                     runCatching {
                         ctx.startActivity(ReminderActivity.goIntent(ctx, reminder).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }.onFailure { Log.w("FollowUpPopup", "Could not open reminder action", it) }
+                    }.onFailure { Log.w("ReminderWindow", "Could not open reminder action", it) }
                 }
             }
         }

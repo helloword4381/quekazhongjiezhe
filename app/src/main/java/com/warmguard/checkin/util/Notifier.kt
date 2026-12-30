@@ -54,6 +54,12 @@ object Notifier {
         }
     }
 
+    fun hasHighPriorityReminder(ctx: Context): Boolean {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val importance = nm.getNotificationChannel(CH_PANIC)?.importance ?: NotificationManager.IMPORTANCE_NONE
+        return nm.areNotificationsEnabled() && importance >= NotificationManager.IMPORTANCE_HIGH
+    }
+
     fun openAppIntent(ctx: Context): PendingIntent {
         val i = Intent(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
